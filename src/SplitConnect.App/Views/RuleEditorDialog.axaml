@@ -1,0 +1,108 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:SplitConnect.App.Controls"
+        x:Class="SplitConnect.App.Views.RuleEditorDialog"
+        Width="600"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowDecorations="None"
+        WindowStartupLocation="CenterOwner"
+        Background="#161b22">
+
+  <Border BorderBrush="#30363d" BorderThickness="1" CornerRadius="6" Background="#161b22">
+    <StackPanel Spacing="12" Margin="20">
+      <!-- Header -->
+      <DockPanel LastChildFill="True">
+        <Button DockPanel.Dock="Right" Classes="ghost" Click="OnCancelClick" ToolTip.Tip="Close">
+          <controls:HugeIcon NameIcon="cancel-01" Size="15" StrokeHex="#8b949e" />
+        </Button>
+        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <controls:HugeIcon NameIcon="route-02" Size="18" StrokeHex="#58a6ff" />
+          <TextBlock x:Name="DialogTitle" Text="Add App Route Rule" FontSize="14" FontWeight="SemiBold" />
+        </StackPanel>
+      </DockPanel>
+
+      <Border Height="1" Background="#21262d" />
+
+      <!-- Quick-fill detected browsers -->
+      <StackPanel x:Name="DetectedBrowserSection" Spacing="4">
+        <TextBlock Text="QUICK PRESET (INSTALLED BROWSERS)" Classes="section-title" />
+        <ComboBox x:Name="PresetBrowserCombo"
+                  HorizontalAlignment="Stretch"
+                  PlaceholderText="Select a detected browser to auto-fill..."
+                  SelectionChanged="OnPresetBrowserChanged" />
+      </StackPanel>
+
+      <!-- Rule Name & Launch Mode -->
+      <Grid ColumnDefinitions="*,12,200" RowDefinitions="Auto,Auto">
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="Rule Name" Classes="muted" FontSize="11.5" Margin="0,0,0,4" />
+        <TextBox Grid.Row="1" Grid.Column="0" x:Name="NameBox" PlaceholderText="e.g. Microsoft Edge (IndiHome)" />
+
+        <TextBlock Grid.Row="0" Grid.Column="2" Text="Integration Mode" Classes="muted" FontSize="11.5" Margin="0,0,0,4" />
+        <ComboBox Grid.Row="1" Grid.Column="2" x:Name="ModeCombo" HorizontalAlignment="Stretch" SelectionChanged="OnModeChanged" />
+      </Grid>
+
+      <!-- Target Adapter & Local Port -->
+      <Grid ColumnDefinitions="*,12,140" RowDefinitions="Auto,Auto">
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="Target Network Adapter (Outgoing Interface)" Classes="muted" FontSize="11.5" Margin="0,0,0,4" />
+        <ComboBox Grid.Row="1" Grid.Column="0" x:Name="AdapterCombo" HorizontalAlignment="Stretch" />
+
+        <TextBlock Grid.Row="0" Grid.Column="2" Text="Local Port" Classes="muted" FontSize="11.5" Margin="0,0,0,4" />
+        <TextBox Grid.Row="1" Grid.Column="2" x:Name="PortBox" PlaceholderText="10801" />
+      </Grid>
+
+      <!-- Executable Path -->
+      <StackPanel x:Name="ExecutableSection" Spacing="4">
+        <TextBlock Text="Executable Path (.exe)" Classes="muted" FontSize="11.5" />
+        <Grid ColumnDefinitions="*,8,Auto">
+          <TextBox Grid.Column="0" x:Name="ExePathBox" PlaceholderText="C:\Program Files\Mozilla Firefox\firefox.exe" />
+          <Button Grid.Column="2" Click="OnBrowseExeClick">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <controls:HugeIcon NameIcon="folder-01" Size="14" StrokeHex="#e3b341" />
+              <TextBlock Text="Browse" FontSize="12" />
+            </StackPanel>
+          </Button>
+        </Grid>
+      </StackPanel>
+
+      <!-- Browser Isolated Profile + Bound DNS -->
+      <Border Background="#0d1117" BorderBrush="#21262d" BorderThickness="1" CornerRadius="5" Padding="12">
+        <StackPanel Spacing="8">
+          <CheckBox x:Name="IsolatedProfileCheck" Content="Use Isolated Portable Profile in data/profiles/ (prevents sharing existing browser window)" />
+          <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="Profile Folder Name (optional)" Classes="muted" FontSize="11" Margin="0,0,0,3" />
+            <TextBox Grid.Row="1" Grid.Column="0" x:Name="ProfileFolderBox" PlaceholderText="auto from rule name" />
+
+            <TextBlock Grid.Row="0" Grid.Column="2" Text="Custom DNS Server (optional)" Classes="muted" FontSize="11" Margin="0,0,0,3" />
+            <TextBox Grid.Row="1" Grid.Column="2" x:Name="CustomDnsBox" PlaceholderText="Auto (Adapter DNS / 1.1.1.1)" />
+          </Grid>
+
+          <StackPanel Orientation="Horizontal" Spacing="18" Margin="0,2,0,0">
+            <CheckBox x:Name="BoundDnsCheck" Content="Enable Bound DNS (prevents DNS leak)" />
+            <CheckBox x:Name="AutoStartCheck" Content="Auto-Start Proxy on Launch" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- Extra Args & Notes -->
+      <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,Auto">
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="Extra CLI Arguments (optional)" Classes="muted" FontSize="11.5" Margin="0,0,0,4" />
+        <TextBox Grid.Row="1" Grid.Column="0" x:Name="ExtraArgsBox" PlaceholderText="e.g. --inprivate" />
+
+        <TextBlock Grid.Row="0" Grid.Column="2" Text="Notes (optional)" Classes="muted" FontSize="11.5" Margin="0,0,0,4" />
+        <TextBox Grid.Row="1" Grid.Column="2" x:Name="NotesBox" PlaceholderText="e.g. Work Wi-Fi / Tethering" />
+      </Grid>
+
+      <!-- Validation Error -->
+      <TextBlock x:Name="ErrorText" IsVisible="False" Foreground="#f85149" FontSize="11.5" TextWrapping="Wrap" />
+
+      <Border Height="1" Background="#21262d" />
+
+      <!-- Footer -->
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <Button Content="Cancel" Click="OnCancelClick" MinWidth="84" />
+        <Button x:Name="SaveButton" Content="Save Rule" Classes="primary" Click="OnSaveClick" MinWidth="110" />
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>

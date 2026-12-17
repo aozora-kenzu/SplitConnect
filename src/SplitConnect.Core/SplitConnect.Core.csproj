@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <RootNamespace>SplitConnect.Core</RootNamespace>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Authors>Aozora Kenzu</Authors>
+    <Company>AKZ Team</Company>
+    <Product>SplitConnect</Product>
+    <Copyright>Copyright (c) 2026 Aozora Kenzu / AKZ Team</Copyright>
+    <PackageProjectUrl>https://botsec.dev</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/aozora-kenzu/SplitConnect</RepositoryUrl>
+    <Description>Zero-dependency .NET 10 core engine for per-application network adapter routing via bound local SOCKS5/HTTP CONNECT proxies and bound DNS resolution.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SplitConnect.Core.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,224 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <Styles.Resources>
+    <!-- Palet ketat GitHub Dark gaya Zed.dev -->
+    <Color x:Key="GhBgPrimaryColor">#0d1117</Color>
+    <Color x:Key="GhBgPanelColor">#161b22</Color>
+    <Color x:Key="GhBgDeepColor">#010409</Color>
+    <Color x:Key="GhBgHoverColor">#21262d</Color>
+    <Color x:Key="GhBgSelectedColor">#2458a6ff</Color>
+    <Color x:Key="GhBorderPrimaryColor">#30363d</Color>
+    <Color x:Key="GhBorderMutedColor">#21262d</Color>
+    <Color x:Key="GhTextPrimaryColor">#e6edf3</Color>
+    <Color x:Key="GhTextSecondaryColor">#8b949e</Color>
+    <Color x:Key="GhTextMutedColor">#7d8590</Color>
+    <Color x:Key="GhAccentBlueColor">#58a6ff</Color>
+    <Color x:Key="GhAccentBlueStrongColor">#2f81f7</Color>
+    <Color x:Key="GhAccentGreenColor">#3fb950</Color>
+    <Color x:Key="GhAccentRedColor">#f85149</Color>
+    <Color x:Key="GhAccentOrangeColor">#d29922</Color>
+    <Color x:Key="GhAccentPurpleColor">#bc8cff</Color>
+    <Color x:Key="GhAccentYellowColor">#e3b341</Color>
+
+    <SolidColorBrush x:Key="GhBgPrimary" Color="{StaticResource GhBgPrimaryColor}" />
+    <SolidColorBrush x:Key="GhBgPanel" Color="{StaticResource GhBgPanelColor}" />
+    <SolidColorBrush x:Key="GhBgDeep" Color="{StaticResource GhBgDeepColor}" />
+    <SolidColorBrush x:Key="GhBgHover" Color="{StaticResource GhBgHoverColor}" />
+    <SolidColorBrush x:Key="GhBgSelected" Color="{StaticResource GhBgSelectedColor}" />
+    <SolidColorBrush x:Key="GhBorderPrimary" Color="{StaticResource GhBorderPrimaryColor}" />
+    <SolidColorBrush x:Key="GhBorderMuted" Color="{StaticResource GhBorderMutedColor}" />
+    <SolidColorBrush x:Key="GhTextPrimary" Color="{StaticResource GhTextPrimaryColor}" />
+    <SolidColorBrush x:Key="GhTextSecondary" Color="{StaticResource GhTextSecondaryColor}" />
+    <SolidColorBrush x:Key="GhTextMuted" Color="{StaticResource GhTextMutedColor}" />
+    <SolidColorBrush x:Key="GhAccentBlue" Color="{StaticResource GhAccentBlueColor}" />
+    <SolidColorBrush x:Key="GhAccentBlueStrong" Color="{StaticResource GhAccentBlueStrongColor}" />
+    <SolidColorBrush x:Key="GhAccentGreen" Color="{StaticResource GhAccentGreenColor}" />
+    <SolidColorBrush x:Key="GhAccentRed" Color="{StaticResource GhAccentRedColor}" />
+    <SolidColorBrush x:Key="GhAccentOrange" Color="{StaticResource GhAccentOrangeColor}" />
+    <SolidColorBrush x:Key="GhAccentPurple" Color="{StaticResource GhAccentPurpleColor}" />
+    <SolidColorBrush x:Key="GhAccentYellow" Color="{StaticResource GhAccentYellowColor}" />
+
+    <!-- Font tunggal: Ioskeley Mono lokal -->
+    <FontFamily x:Key="MonoFont">avares://SplitConnect/Assets/Fonts#Ioskeley Mono</FontFamily>
+  </Styles.Resources>
+
+  <Style Selector="Window">
+    <Setter Property="Background" Value="{StaticResource GhBgPrimary}" />
+    <Setter Property="Foreground" Value="{StaticResource GhTextPrimary}" />
+    <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+    <Setter Property="FontSize" Value="12.5" />
+  </Style>
+
+  <Style Selector="TextBlock">
+    <Setter Property="Foreground" Value="{StaticResource GhTextPrimary}" />
+    <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+  </Style>
+
+  <Style Selector="TextBlock.muted">
+    <Setter Property="Foreground" Value="{StaticResource GhTextSecondary}" />
+  </Style>
+
+  <Style Selector="TextBlock.dim">
+    <Setter Property="Foreground" Value="{StaticResource GhTextMuted}" />
+  </Style>
+
+  <Style Selector="TextBlock.section-title">
+    <Setter Property="Foreground" Value="{StaticResource GhTextSecondary}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="LetterSpacing" Value="0.6" />
+  </Style>
+
+  <!-- Input TextBox & ComboBox -->
+  <Style Selector="TextBox">
+    <Setter Property="Background" Value="{StaticResource GhBgDeep}" />
+    <Setter Property="Foreground" Value="{StaticResource GhTextPrimary}" />
+    <Setter Property="BorderBrush" Value="{StaticResource GhBorderPrimary}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="{StaticResource GhAccentBlue}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{StaticResource GhBgDeep}" />
+  </Style>
+
+  <Style Selector="ComboBox">
+    <Setter Property="Background" Value="{StaticResource GhBgDeep}" />
+    <Setter Property="Foreground" Value="{StaticResource GhTextPrimary}" />
+    <Setter Property="BorderBrush" Value="{StaticResource GhBorderPrimary}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="MinHeight" Value="30" />
+  </Style>
+
+  <Style Selector="CheckBox">
+    <Setter Property="Foreground" Value="{StaticResource GhTextPrimary}" />
+    <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <!-- Tombol standar bergaya Zed.dev + GitHub Dark -->
+  <Style Selector="Button">
+    <Setter Property="Background" Value="{StaticResource GhBgPanel}" />
+    <Setter Property="Foreground" Value="{StaticResource GhTextPrimary}" />
+    <Setter Property="BorderBrush" Value="{StaticResource GhBorderPrimary}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="10,5" />
+    <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource GhBgHover}" />
+    <Setter Property="BorderBrush" Value="{StaticResource GhAccentBlue}" />
+  </Style>
+
+  <Style Selector="Button:disabled">
+    <Setter Property="Opacity" Value="0.45" />
+    <Setter Property="Cursor" Value="Arrow" />
+  </Style>
+
+  <Style Selector="Button.primary">
+    <Setter Property="Background" Value="{StaticResource GhAccentBlueStrong}" />
+    <Setter Property="Foreground" Value="#ffffff" />
+    <Setter Property="BorderBrush" Value="{StaticResource GhAccentBlue}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#388bfd" />
+    <Setter Property="BorderBrush" Value="#79c0ff" />
+  </Style>
+
+  <Style Selector="Button.success">
+    <Setter Property="Background" Value="#238636" />
+    <Setter Property="Foreground" Value="#ffffff" />
+    <Setter Property="BorderBrush" Value="{StaticResource GhAccentGreen}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Button.success:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#2ea043" />
+    <Setter Property="BorderBrush" Value="#56d364" />
+  </Style>
+
+  <Style Selector="Button.danger">
+    <Setter Property="Background" Value="#2a1215" />
+    <Setter Property="Foreground" Value="{StaticResource GhAccentRed}" />
+    <Setter Property="BorderBrush" Value="#6e2629" />
+  </Style>
+
+  <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#3c161a" />
+    <Setter Property="BorderBrush" Value="{StaticResource GhAccentRed}" />
+  </Style>
+
+  <Style Selector="Button.ghost">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="6,4" />
+  </Style>
+
+  <Style Selector="Button.ghost:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource GhBgHover}" />
+  </Style>
+
+  <Style Selector="Button.titlebar-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Width" Value="40" />
+    <Setter Property="Height" Value="36" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <Style Selector="Button.titlebar-btn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource GhBgHover}" />
+  </Style>
+
+  <Style Selector="Button.titlebar-close">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Width" Value="42" />
+    <Setter Property="Height" Value="36" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <Style Selector="Button.titlebar-close:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource GhAccentRed}" />
+  </Style>
+
+  <!-- Kartu panel GitHub Dark -->
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{StaticResource GhBgPanel}" />
+    <Setter Property="BorderBrush" Value="{StaticResource GhBorderPrimary}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+
+  <Style Selector="Border.pill">
+    <Setter Property="Background" Value="{StaticResource GhBgHover}" />
+    <Setter Property="BorderBrush" Value="{StaticResource GhBorderPrimary}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="7,2" />
+  </Style>
+</Styles>

@@ -1,0 +1,98 @@
+name: Release Portable
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-portable:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Extract and validate release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          if (-not (Test-Path 'CHANGELOG.md')) {
+            throw 'CHANGELOG.md not found.'
+          }
+
+          $lines = Get-Content -Path 'CHANGELOG.md' -Encoding UTF8
+          $pattern = "^## \[$([Regex]::Escape($version))\]\s*-\s*\d{4}-\d{2}-\d{2}\s*$"
+          $startIdx = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match $pattern) {
+              $startIdx = $i
+              break
+            }
+          }
+          if ($startIdx -lt 0) {
+            throw "Section '## [$version] - YYYY-MM-DD' not found in CHANGELOG.md."
+          }
+
+          $section = New-Object System.Collections.Generic.List[string]
+          for ($j = $startIdx + 1; $j -lt $lines.Count; $j++) {
+            if ($lines[$j] -match '^## \[') { break }
+            $section.Add($lines[$j])
+          }
+
+          $headline = ($section | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+          if ([string]::IsNullOrWhiteSpace($headline) -or $headline.Trim().StartsWith('###')) {
+            throw "Release section for $version is missing a summary headline right below '## [$version]'."
+          }
+          if ($headline.Trim().Length -gt 80) {
+            throw "Release headline exceeds 80 characters ($($headline.Trim().Length) chars): $headline"
+          }
+
+          $notes = ($section -join "`n").Trim()
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            throw 'Generated RELEASE_NOTES.md is empty.'
+          }
+
+          [System.IO.File]::WriteAllText('RELEASE_NOTES.md', $notes, [System.Text.UTF8Encoding]::new($false))
+          Write-Host "Extracted RELEASE_NOTES.md for $tag (headline length: $($headline.Trim().Length))"
+
+      - name: Build, test, and publish portable win-x64 executable
+        shell: pwsh
+        run: |
+          .\scripts\publish.ps1
+
+      - name: Package portable ZIP archive and SHA-256 checksum
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $distDir = 'dist\win-x64'
+          $zipName = "SplitConnect-$tag-win-x64-portable.zip"
+          $zipPath = Join-Path $distDir $zipName
+          $zipShaPath = "$zipPath.sha256"
+
+          Compress-Archive -Path (Join-Path $distDir 'SplitConnect.exe'), 'README.md', 'LICENSE', 'CHANGELOG.md' -DestinationPath $zipPath -Force
+          $zipHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText($zipShaPath, "$zipHash  $zipName`r`n", [System.Text.Encoding]::ASCII)
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "SplitConnect - ${{ github.ref_name }}"
+          body_path: RELEASE_NOTES.md
+          generate_release_notes: false
+          draft: false
+          prerelease: false
+          files: |
+            dist/win-x64/SplitConnect.exe
+            dist/win-x64/SplitConnect.exe.sha256
+            dist/win-x64/SplitConnect-*-win-x64-portable.zip
+            dist/win-x64/SplitConnect-*-win-x64-portable.zip.sha256
