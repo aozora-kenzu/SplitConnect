@@ -28,6 +28,8 @@ public sealed record NetworkAdapterInfo
     public IReadOnlyList<string> DnsServers { get; init; } = Array.Empty<string>();
     public long SpeedMbps { get; init; }
     public string MacAddress { get; init; } = string.Empty;
+    public int InterfaceIndex { get; init; }
+    public bool IsDefault { get; init; }
     public bool HasGateway => !string.IsNullOrWhiteSpace(GatewayAddress);
     public bool HasIPv4 => !string.IsNullOrWhiteSpace(IPv4Address);
 
@@ -37,6 +39,11 @@ public sealed record NetworkAdapterInfo
     public string DisplayLabel => HasIPv4
         ? $"{Name} ({IPv4Address})"
         : $"{Name} (No IPv4)";
+
+    /// <summary>
+    /// Label cepat untuk dropdown pemilihan jaringan pada kartu rule.
+    /// </summary>
+    public string QuickLabel => IsDefault ? $"{Name} (Default)" : Name;
 
     /// <summary>
     /// Label jenis adapter dalam bahasa Inggris untuk UI.

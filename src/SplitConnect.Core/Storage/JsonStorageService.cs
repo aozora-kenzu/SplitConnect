@@ -47,9 +47,9 @@ public sealed class JsonStorageService
     {
         if (!File.Exists(_paths.RulesFilePath))
         {
-            List<AppRouteRule> starters = BuildStarterRules(availableAdapters ?? Array.Empty<NetworkAdapterInfo>());
-            SaveRules(starters);
-            return starters;
+            var empty = new List<AppRouteRule>();
+            SaveRules(empty);
+            return empty;
         }
 
         return ReadJsonOrDefault(_paths.RulesFilePath, () => new List<AppRouteRule>());

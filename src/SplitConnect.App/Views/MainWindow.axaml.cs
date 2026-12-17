@@ -14,6 +14,7 @@ public sealed partial class MainWindow : Window
 {
     private readonly MainWindowViewModel _vm;
     private readonly PortablePaths _paths;
+    private bool _allowRealClose;
 
     public MainWindow()
     {
@@ -33,9 +34,45 @@ public sealed partial class MainWindow : Window
         RestoreWindowState();
 
         Opened += async (_, _) => await _vm.InitializeAsync();
-        Closing += (_, _) => SaveWindowState();
+        Closing += OnWindowClosing;
 
         _vm.LiveLogs.CollectionChanged += OnLiveLogsChanged;
+    }
+
+    public void AllowRealClose() => _allowRealClose = true;
+
+    public void ShowAndActivate()
+    {
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Activate();
+        Topmost = true;
+        Topmost = false;
+    }
+
+    private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        SaveWindowState();
+
+        bool shouldMinimizeToTray = !_allowRealClose &&
+            _vm.Settings.EnableSystemTray &&
+            _vm.Settings.MinimizeToTrayOnClose &&
+            e.CloseReason is not WindowCloseReason.ApplicationShutdown and not WindowCloseReason.OSShutdown;
+
+        if (shouldMinimizeToTray)
+        {
+            e.Cancel = true;
+            Hide();
+            _vm.LogMinimizedToTray();
+        }
     }
 
     private void OnLiveLogsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -129,18 +166,31 @@ public sealed partial class MainWindow : Window
     }
 
     // =========================================================
-    // Modal Actions (Add/Edit/Delete Rule, Copy Proxy, Settings, About)
+    // Sidebar Adapter Selection & Modal Actions
     // =========================================================
+    private void OnAdapterCardPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.Handled || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        if (sender is Border { Tag: AdapterItemViewModel adapterVm })
+        {
+            _vm.SelectAdapter(adapterVm);
+        }
+    }
+
     private async void OnAddRuleClick(object? sender, RoutedEventArgs e)
     {
         IReadOnlyList<NetworkAdapterInfo> adapters = _vm.GetCurrentAdapters();
-        NetworkAdapterInfo? defaultAdapter = adapters.FirstOrDefault(a => a.IsUp && a.HasIPv4);
+        NetworkAdapterInfo? preferredAdapter = _vm.GetPreferredAdapterForNewRule();
 
         var draft = new AppRouteRule
         {
             LocalPort = _vm.SuggestNextLocalPort(),
-            AdapterId = defaultAdapter?.Id ?? string.Empty,
-            AdapterName = defaultAdapter?.Name ?? string.Empty,
+            AdapterId = preferredAdapter?.Id ?? string.Empty,
+            AdapterName = preferredAdapter?.Name ?? string.Empty,
             UseIsolatedProfile = true,
             UseBoundDns = true
         };
@@ -197,6 +247,27 @@ public sealed partial class MainWindow : Window
 
         await Clipboard.SetTextAsync(ruleVm.Socks5Endpoint);
         _vm.ShowToast($"Copied '{ruleVm.Socks5Endpoint}' (also supports HTTP CONNECT on port {ruleVm.LocalPort}).", LogLevelKind.Success);
+    }
+
+    private async void OnQuickAdapterSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_vm.IsSyncingQuickAdapters)
+        {
+            return;
+        }
+
+        if (sender is not ComboBox { Tag: RuleItemViewModel ruleVm, SelectedItem: NetworkAdapterInfo chosen })
+        {
+            return;
+        }
+
+        if (string.Equals(chosen.Id, ruleVm.Model.AdapterId, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(chosen.Name, ruleVm.Model.AdapterName, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        await _vm.QuickSwitchRuleAdapterAsync(ruleVm, chosen);
     }
 
     private async void OnOpenSettingsClick(object? sender, RoutedEventArgs e)

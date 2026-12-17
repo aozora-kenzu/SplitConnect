@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:SplitConnect.App.Controls"
         x:Class="SplitConnect.App.Views.SettingsDialog"
-        Width="520"
+        Width="530"
         SizeToContent="Height"
         CanResize="False"
         WindowDecorations="None"
@@ -29,6 +29,20 @@
         <TextBlock Text="STARTUP &amp; UPDATES" Classes="section-title" />
         <CheckBox x:Name="AutoStartRulesCheck" Content="Automatically start rules marked Auto-Start when SplitConnect opens" />
         <CheckBox x:Name="AutoCheckUpdatesCheck" Content="Check GitHub Releases for updates on startup" />
+      </StackPanel>
+
+      <!-- System Tray -->
+      <StackPanel Spacing="8">
+        <TextBlock Text="SYSTEM TRAY" Classes="section-title" />
+        <CheckBox x:Name="EnableSystemTrayCheck"
+                  Content="Show SplitConnect icon in Windows System Tray"
+                  IsCheckedChanged="OnEnableSystemTrayChanged" />
+        <CheckBox x:Name="MinimizeToTrayOnCloseCheck"
+                  Margin="20,0,0,0"
+                  Content="Minimize to System Tray when clicking Close (X) to keep proxies active" />
+        <CheckBox x:Name="StartMinimizedToTrayCheck"
+                  Margin="20,0,0,0"
+                  Content="Start minimized to System Tray on launch" />
       </StackPanel>
 
       <!-- Networking & DNS -->

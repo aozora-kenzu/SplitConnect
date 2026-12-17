@@ -38,6 +38,9 @@ public sealed class AppSettings
 {
     public bool AutoCheckUpdatesOnStartup { get; set; } = true;
     public bool StartAutoStartRulesOnLaunch { get; set; } = true;
+    public bool EnableSystemTray { get; set; } = true;
+    public bool MinimizeToTrayOnClose { get; set; } = true;
+    public bool StartMinimizedToTray { get; set; }
     public string DefaultFallbackDns { get; set; } = "1.1.1.1";
     public int MaxLiveLogEntries { get; set; } = 500;
     public bool WriteFileLogs { get; set; } = true;

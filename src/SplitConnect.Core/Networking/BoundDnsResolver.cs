@@ -23,7 +23,7 @@ public sealed class BoundDnsResolver
     public void ClearCache() => _cache.Clear();
 
     /// <summary>
-    /// Menyelesaikan hostname menjadi alamat IPv4 dengan mengikat query UDP/53 ke localBindIp.
+    /// Menyelesaikan hostname menjadi alamat IPv4 dengan mengikat query UDP/53 ke localBindIp dan interfaceIndex.
     /// </summary>
     public async Task<DnsResolutionResult> ResolveIPv4Async(
         string host,
@@ -32,6 +32,7 @@ public sealed class BoundDnsResolver
         string fallbackDns = "1.1.1.1",
         bool useBoundDns = true,
         int timeoutMs = 4000,
+        int interfaceIndex = 0,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(host))
@@ -59,7 +60,7 @@ public sealed class BoundDnsResolver
             return new DnsResolutionResult(ipv4, "system", false);
         }
 
-        string cacheKey = $"{localBindIp}|{trimmedHost}";
+        string cacheKey = $"{localBindIp}|{interfaceIndex}|{trimmedHost}";
         if (_cache.TryGetValue(cacheKey, out CacheEntry? cached) && cached.ExpiresAtUtc > DateTimeOffset.UtcNow)
         {
             return new DnsResolutionResult(cached.Address, cached.DnsServerUsed, true);
@@ -95,6 +96,7 @@ public sealed class BoundDnsResolver
                 (IPAddress resolved, int ttlSeconds) = await QueryUdpDnsAAsync(
                     trimmedHost,
                     localBindIp,
+                    interfaceIndex,
                     dnsIp,
                     timeoutMs,
                     ct).ConfigureAwait(false);
@@ -125,6 +127,7 @@ public sealed class BoundDnsResolver
     private static async Task<(IPAddress Address, int TtlSeconds)> QueryUdpDnsAAsync(
         string host,
         IPAddress localBindIp,
+        int interfaceIndex,
         IPAddress dnsServerIp,
         int timeoutMs,
         CancellationToken ct)
@@ -133,7 +136,7 @@ public sealed class BoundDnsResolver
         byte[] query = BuildQueryPacket(host, txId);
 
         using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        socket.Bind(new IPEndPoint(localBindIp, 0));
+        BoundSocketConnector.TryBindToInterface(socket, localBindIp, interfaceIndex);
 
         var remoteEp = new IPEndPoint(dnsServerIp, 53);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);

@@ -15,6 +15,7 @@ public sealed record LocalProxyOptions
     public required string RuleName { get; init; }
     public required string AdapterName { get; init; }
     public required IPAddress LocalBindIp { get; init; }
+    public int InterfaceIndex { get; init; }
     public required int LocalPort { get; init; }
     public IReadOnlyList<string> DnsServers { get; init; } = Array.Empty<string>();
     public string FallbackDns { get; init; } = "1.1.1.1";
@@ -90,10 +91,11 @@ public sealed class LocalProxyServer : IAsyncDisposable
         _startedAtUtc = DateTimeOffset.UtcNow;
         _lastError = string.Empty;
 
+        string ifSuffix = _options.InterfaceIndex > 0 ? $", ifIndex={_options.InterfaceIndex}" : string.Empty;
         EmitLog(
             LogLevelKind.Success,
             "PROXY",
-            $"Listening on 127.0.0.1:{ActualPort} -> bound to {_options.AdapterName} ({_options.LocalBindIp})");
+            $"Listening on 127.0.0.1:{ActualPort} -> bound to {_options.AdapterName} ({_options.LocalBindIp}{ifSuffix})");
 
         _acceptLoopTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
     }
@@ -336,7 +338,8 @@ public sealed class LocalProxyServer : IAsyncDisposable
                 _options.FallbackDns,
                 _options.UseBoundDns,
                 _options.ConnectTimeoutMs,
-                ct).ConfigureAwait(false);
+                ct,
+                _options.InterfaceIndex).ConfigureAwait(false);
         }
         catch (SocketException sex)
         {
@@ -422,7 +425,8 @@ public sealed class LocalProxyServer : IAsyncDisposable
                     _options.FallbackDns,
                     _options.UseBoundDns,
                     _options.ConnectTimeoutMs,
-                    ct).ConfigureAwait(false);
+                    ct,
+                    _options.InterfaceIndex).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -492,7 +496,8 @@ public sealed class LocalProxyServer : IAsyncDisposable
                     _options.FallbackDns,
                     _options.UseBoundDns,
                     _options.ConnectTimeoutMs,
-                    ct).ConfigureAwait(false);
+                    ct,
+                    _options.InterfaceIndex).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

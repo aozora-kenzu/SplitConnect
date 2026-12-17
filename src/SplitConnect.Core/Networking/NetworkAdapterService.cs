@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using SplitConnect.Core.Models;
 
 namespace SplitConnect.Core.Networking;
@@ -76,6 +77,8 @@ public sealed class NetworkAdapterService : INetworkAdapterService
             return results;
         }
 
+        int defaultIfIndex = GetDefaultIPv4InterfaceIndex();
+
         foreach (NetworkInterface nic in interfaces)
         {
             if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
@@ -132,6 +135,22 @@ public sealed class NetworkAdapterService : INetworkAdapterService
             long speedMbps = nic.Speed > 0 ? nic.Speed / 1_000_000 : 0;
             AdapterKind kind = ClassifyAdapter(nic.NetworkInterfaceType, nic.Name, nic.Description);
 
+            int interfaceIndex = 0;
+            try
+            {
+                interfaceIndex = props?.GetIPv4Properties()?.Index ?? 0;
+            }
+            catch
+            {
+                // Abaikan jika adapter tidak memiliki indeks IPv4 aktif
+            }
+
+            bool isDefault = defaultIfIndex > 0 &&
+                interfaceIndex == defaultIfIndex &&
+                isUp &&
+                !string.IsNullOrEmpty(ipv4) &&
+                !isApipa;
+
             results.Add(new NetworkAdapterInfo
             {
                 Id = nic.Id,
@@ -144,18 +163,68 @@ public sealed class NetworkAdapterService : INetworkAdapterService
                 GatewayAddress = gateway,
                 DnsServers = dnsServers,
                 SpeedMbps = speedMbps,
-                MacAddress = mac
+                MacAddress = mac,
+                InterfaceIndex = interfaceIndex,
+                IsDefault = isDefault
             });
         }
 
-        // Urutkan: aktif + punya gateway di atas, lalu WiFi/Tethering/Ethernet, lalu nama
+        // Fallback bila GetBestInterface tidak mengembalikan adapter yang cocok (mis. non-Windows atau offline)
+        if (!results.Any(a => a.IsDefault))
+        {
+            int fallbackIdx = results.FindIndex(a => a.IsUp && a.HasGateway && a.HasIPv4);
+            if (fallbackIdx >= 0)
+            {
+                results[fallbackIdx] = results[fallbackIdx] with { IsDefault = true };
+            }
+        }
+
+        // Urutkan: adapter default Windows paling atas, lalu aktif + punya gateway, lalu nama
         return results
-            .OrderByDescending(a => a.IsUp)
+            .OrderByDescending(a => a.IsDefault)
+            .ThenByDescending(a => a.IsUp)
             .ThenByDescending(a => a.HasGateway)
             .ThenByDescending(a => a.HasIPv4)
             .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
+
+    /// <summary>
+    /// Membaca InterfaceIndex antarmuka IPv4 default Windows dari tabel routing OS (0.0.0.0/0 metric terendah).
+    /// </summary>
+    public static int GetDefaultIPv4InterfaceIndex()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return 0;
+        }
+
+        try
+        {
+            // 1.1.1.1 dalam network byte order -> memicu lookup rute default internet Windows
+            const uint probeDestIp = 0x01010101u;
+            if (GetBestInterface(probeDestIp, out uint bestIndex) == 0 && bestIndex > 0)
+            {
+                return unchecked((int)bestIndex);
+            }
+
+            // Fallback ke 8.8.8.8
+            const uint fallbackDestIp = 0x08080808u;
+            if (GetBestInterface(fallbackDestIp, out uint fallbackIndex) == 0 && fallbackIndex > 0)
+            {
+                return unchecked((int)fallbackIndex);
+            }
+        }
+        catch
+        {
+            // Abaikan error P/Invoke jika sistem sedang tidak memiliki rute aktif
+        }
+
+        return 0;
+    }
+
+    [DllImport("iphlpapi.dll", SetLastError = false)]
+    private static extern uint GetBestInterface(uint dwDestAddr, out uint lpdwBestIfIndex);
 
     public NetworkAdapterInfo? ResolveAdapter(
         string adapterId,

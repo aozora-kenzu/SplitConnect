@@ -55,6 +55,8 @@ public sealed partial class RuleItemViewModel : ObservableObject
     [ObservableProperty] private string _lastTargetHost = string.Empty;
     [ObservableProperty] private string _publicIpBadge = string.Empty;
     [ObservableProperty] private bool _isTesting;
+    [ObservableProperty] private bool _isSwitchingAdapter;
+    [ObservableProperty] private NetworkAdapterInfo? _selectedQuickAdapter;
 
     public string StatusBadgeText => IsRunning ? "ACTIVE" : "STOPPED";
     public string StatusColorHex => IsRunning ? "#3fb950" : "#7d8590";
@@ -99,12 +101,14 @@ public sealed partial class RuleItemViewModel : ObservableObject
                 : $"{Model.AdapterName} (Not Found)";
             AdapterIp = "Offline";
             IsAdapterOnline = false;
+            SelectedQuickAdapter = null;
             return;
         }
 
         AdapterDisplay = adapter.Name;
         AdapterIp = adapter.HasIPv4 ? adapter.IPv4Address : "No IPv4";
         IsAdapterOnline = adapter.IsUp && adapter.HasIPv4;
+        SelectedQuickAdapter = adapter;
     }
 
     public void UpdateRuntimeSnapshot(RouteRuntimeSnapshot? snapshot)

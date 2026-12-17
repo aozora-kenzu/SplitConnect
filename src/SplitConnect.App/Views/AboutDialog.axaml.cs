@@ -113,6 +113,7 @@ public sealed partial class AboutDialog : Window
         UpdateStatusText.Text = message;
         if (success)
         {
+            App.HideTrayIconForExit();
             await _vm.ShutdownAsync();
             Program.ReleaseSingleInstance();
             Environment.Exit(0);

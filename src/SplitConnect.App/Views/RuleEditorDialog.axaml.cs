@@ -16,7 +16,9 @@ public sealed partial class RuleEditorDialog : Window
 
     private sealed record AdapterOption(NetworkAdapterInfo Adapter)
     {
-        public override string ToString() => $"{Adapter.DisplayLabel} [{Adapter.KindLabel}]";
+        public override string ToString() => Adapter.IsDefault
+            ? $"{Adapter.DisplayLabel} [{Adapter.KindLabel} - Default]"
+            : $"{Adapter.DisplayLabel} [{Adapter.KindLabel}]";
     }
 
     private sealed record BrowserPresetOption(DetectedApplication App)

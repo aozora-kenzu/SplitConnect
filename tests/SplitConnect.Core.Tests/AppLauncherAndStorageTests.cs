@@ -1,4 +1,6 @@
+using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using SplitConnect.Core.Launching;
 using SplitConnect.Core.Models;
 using SplitConnect.Core.Networking;
@@ -211,5 +213,136 @@ public sealed class AppLauncherAndStorageTests
         string hash = GitHubUpdateService.ExtractSha256Token(
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  SplitConnect.exe");
         Assert.Equal("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", hash);
+    }
+
+    [Fact]
+    public void BoundSocketConnector_EncodesAndAppliesIpUnicastIfOnWindows()
+    {
+        int encoded = BoundSocketConnector.EncodeUnicastInterfaceIndex(18);
+        byte[] bytes = BitConverter.GetBytes(encoded);
+        // Network byte order (big-endian): 0x00, 0x00, 0x00, 0x12
+        Assert.Equal(new byte[] { 0x00, 0x00, 0x00, 18 }, bytes);
+
+        // Pada loopback, TryBindToInterface tetap bind tanpa memaksa IP_UNICAST_IF
+        using (var loopbackSock = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+        {
+            bool applied = BoundSocketConnector.TryBindToInterface(loopbackSock, IPAddress.Loopback, 18);
+            Assert.False(applied);
+            Assert.Equal(IPAddress.Loopback, ((IPEndPoint)loopbackSock.LocalEndPoint!).Address);
+        }
+
+        // Pada adapter aktif non-loopback di Windows, IP_UNICAST_IF harus berhasil diterapkan
+        if (OperatingSystem.IsWindows())
+        {
+            var service = new NetworkAdapterService();
+            NetworkAdapterInfo? active = service.GetAdapters().FirstOrDefault(a => a.IsUp && a.HasIPv4 && a.InterfaceIndex > 0);
+            if (active is not null && IPAddress.TryParse(active.IPv4Address, out IPAddress? ip))
+            {
+                using var tcpSock = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                bool appliedTcp = BoundSocketConnector.TryBindToInterface(tcpSock, ip, active.InterfaceIndex);
+                Assert.True(appliedTcp);
+
+                using var udpSock = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                bool appliedUdp = BoundSocketConnector.TryBindToInterface(udpSock, ip, active.InterfaceIndex);
+                Assert.True(appliedUdp);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AppLauncherService_TracksDetectsAndStopsRunningRuleProcess()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string? ownCmdLine = AppLauncherService.TryGetProcessCommandLine(Environment.ProcessId);
+        Assert.False(string.IsNullOrWhiteSpace(ownCmdLine));
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "SplitConnectTest_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var launcher = new AppLauncherService(new PortablePaths(tempDir));
+            var rule = new AppRouteRule
+            {
+                Id = "r-track-test",
+                Name = "Ping Tracker Test",
+                LaunchMode = AppLaunchMode.CliEnvironment,
+                ExecutablePath = Path.Combine(Environment.SystemDirectory, "ping.exe"),
+                ExtraArguments = "-n 15 127.0.0.1",
+                LocalPort = 10899
+            };
+
+            Assert.False(launcher.IsRuleAppRunning(rule));
+
+            var (success, pid, _) = launcher.LaunchRule(rule);
+            Assert.True(success);
+            Assert.NotNull(pid);
+            Assert.True(launcher.IsRuleAppRunning(rule));
+
+            int stopped = await launcher.StopRuleAppAsync(rule);
+            Assert.True(stopped >= 1);
+            Assert.False(launcher.IsRuleAppRunning(rule));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void JsonStorageService_PersistsTraySettingsAndStartsWithEmptyRules()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SplitConnectTest_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var storage = new JsonStorageService(new PortablePaths(tempDir));
+
+            // Instalasi baru mulai kosong tanpa rule preset pada jaringan default
+            List<AppRouteRule> initialRules = storage.LoadRules();
+            Assert.Empty(initialRules);
+
+            AppSettings defaults = storage.LoadSettings();
+            Assert.True(defaults.EnableSystemTray);
+            Assert.True(defaults.MinimizeToTrayOnClose);
+            Assert.False(defaults.StartMinimizedToTray);
+
+            var custom = new AppSettings
+            {
+                EnableSystemTray = true,
+                MinimizeToTrayOnClose = false,
+                StartMinimizedToTray = true
+            };
+            storage.SaveSettings(custom);
+
+            AppSettings reloaded = storage.LoadSettings();
+            Assert.True(reloaded.EnableSystemTray);
+            Assert.False(reloaded.MinimizeToTrayOnClose);
+            Assert.True(reloaded.StartMinimizedToTray);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void NetworkAdapterService_MarksSingleDefaultAdapterFirstWhenOnline()
+    {
+        var service = new NetworkAdapterService();
+        IReadOnlyList<NetworkAdapterInfo> adapters = service.GetAdapters();
+        if (adapters.Any(a => a.IsUp && a.HasGateway && a.HasIPv4))
+        {
+            Assert.Equal(1, adapters.Count(a => a.IsDefault));
+            Assert.True(adapters[0].IsDefault);
+            Assert.EndsWith("(Default)", adapters[0].QuickLabel, StringComparison.Ordinal);
+        }
     }
 }

@@ -103,6 +103,7 @@ public sealed class ProxyManagerService : IAsyncDisposable
             RuleName = string.IsNullOrWhiteSpace(rule.Name) ? $"Rule-{rule.LocalPort}" : rule.Name,
             AdapterName = adapter.Name,
             LocalBindIp = bindIp,
+            InterfaceIndex = adapter.InterfaceIndex,
             LocalPort = rule.LocalPort,
             DnsServers = dnsServers,
             FallbackDns = string.IsNullOrWhiteSpace(settings.DefaultFallbackDns) ? "1.1.1.1" : settings.DefaultFallbackDns,
@@ -193,13 +194,14 @@ public sealed class ProxyManagerService : IAsyncDisposable
                 fallbackDns,
                 useBoundDns,
                 timeoutMs: 5000,
+                interfaceIndex: adapter.InterfaceIndex,
                 ct: ct).ConfigureAwait(false);
 
             using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
             {
                 NoDelay = true
             };
-            socket.Bind(new IPEndPoint(bindIp, 0));
+            BoundSocketConnector.TryBindToInterface(socket, bindIp, adapter.InterfaceIndex);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(8000);
@@ -230,11 +232,12 @@ public sealed class ProxyManagerService : IAsyncDisposable
                 };
             }
 
+            string ifSuffix = adapter.InterfaceIndex > 0 ? $", ifIndex={adapter.InterfaceIndex}" : string.Empty;
             EmitSystemLog(
                 LogLevelKind.Success,
                 "TEST",
                 adapter.Name,
-                $"Verified route via {adapter.Name} ({bindIp}) -> Public IP {publicIp} ({sw.ElapsedMilliseconds} ms, DNS {dnsResult.DnsServerUsed})");
+                $"Verified route via {adapter.Name} ({bindIp}{ifSuffix}) -> Public IP {publicIp} ({sw.ElapsedMilliseconds} ms, DNS {dnsResult.DnsServerUsed})");
 
             return new ConnectivityTestResult
             {

@@ -27,10 +27,27 @@ public sealed partial class SettingsDialog : Window
 
         AutoStartRulesCheck.IsChecked = current.StartAutoStartRulesOnLaunch;
         AutoCheckUpdatesCheck.IsChecked = current.AutoCheckUpdatesOnStartup;
+        EnableSystemTrayCheck.IsChecked = current.EnableSystemTray;
+        MinimizeToTrayOnCloseCheck.IsChecked = current.MinimizeToTrayOnClose;
+        StartMinimizedToTrayCheck.IsChecked = current.StartMinimizedToTray;
         FallbackDnsBox.Text = current.DefaultFallbackDns;
         TimeoutBox.Text = current.ConnectTimeoutMs.ToString();
         LogIndividualCheck.IsChecked = current.LogIndividualConnections;
         WriteFileLogsCheck.IsChecked = current.WriteFileLogs;
+
+        UpdateTraySubOptionsState();
+    }
+
+    private void OnEnableSystemTrayChanged(object? sender, RoutedEventArgs e)
+    {
+        UpdateTraySubOptionsState();
+    }
+
+    private void UpdateTraySubOptionsState()
+    {
+        bool trayEnabled = EnableSystemTrayCheck.IsChecked == true;
+        MinimizeToTrayOnCloseCheck.IsEnabled = trayEnabled;
+        StartMinimizedToTrayCheck.IsEnabled = trayEnabled;
     }
 
     private void OnOpenDataFolderClick(object? sender, RoutedEventArgs e)
@@ -66,10 +83,15 @@ public sealed partial class SettingsDialog : Window
         }
         timeoutMs = Math.Clamp(timeoutMs, 2000, 60000);
 
+        bool enableTray = EnableSystemTrayCheck.IsChecked == true;
+
         var updated = new AppSettings
         {
             AutoCheckUpdatesOnStartup = AutoCheckUpdatesCheck.IsChecked == true,
             StartAutoStartRulesOnLaunch = AutoStartRulesCheck.IsChecked == true,
+            EnableSystemTray = enableTray,
+            MinimizeToTrayOnClose = enableTray && MinimizeToTrayOnCloseCheck.IsChecked == true,
+            StartMinimizedToTray = enableTray && StartMinimizedToTrayCheck.IsChecked == true,
             DefaultFallbackDns = dns,
             ConnectTimeoutMs = timeoutMs,
             LogIndividualConnections = LogIndividualCheck.IsChecked == true,

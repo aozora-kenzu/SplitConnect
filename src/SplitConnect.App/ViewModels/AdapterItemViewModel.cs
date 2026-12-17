@@ -4,7 +4,7 @@ using SplitConnect.Core.Models;
 namespace SplitConnect.App.ViewModels;
 
 /// <summary>
-/// ViewModel satu antarmuka jaringan pada sidebar kiri SplitConnect.
+/// ViewModel satu antarmuka jaringan pada sidebar kiri SplitConnect (navigasi master-detail).
 /// </summary>
 public sealed partial class AdapterItemViewModel : ObservableObject
 {
@@ -20,10 +20,16 @@ public sealed partial class AdapterItemViewModel : ObservableObject
     public string Description => Model.Description;
     public string KindLabel => Model.KindLabel;
     public bool IsUp => Model.IsUp;
+    public bool IsDefault => Model.IsDefault;
+    public bool IsOnline => Model.IsUp && Model.HasIPv4;
+    public string StatusText => IsOnline ? "Online" : "Offline";
+    public int InterfaceIndex => Model.InterfaceIndex;
+    public bool HasInterfaceIndex => Model.InterfaceIndex > 0;
+    public string InterfaceIndexDisplay => Model.InterfaceIndex > 0 ? $"IF #{Model.InterfaceIndex}" : string.Empty;
     public string IPv4Address => Model.HasIPv4 ? Model.IPv4Address : "No IPv4";
     public string GatewayDisplay => Model.HasGateway ? $"GW {Model.GatewayAddress}" : "No Gateway";
     public string DnsDisplay => Model.DnsServers.Count > 0 ? $"DNS {string.Join(", ", Model.DnsServers.Take(2))}" : "DNS Auto";
-    public string StatusColorHex => (Model.IsUp && Model.HasIPv4) ? "#3fb950" : "#7d8590";
+    public string StatusColorHex => IsOnline ? "#3fb950" : "#7d8590";
 
     public string IconName => Model.Kind switch
     {
@@ -44,12 +50,75 @@ public sealed partial class AdapterItemViewModel : ObservableObject
     [ObservableProperty] private bool _isTesting;
     [ObservableProperty] private string _publicIpInfo = string.Empty;
     [ObservableProperty] private string _publicIpColorHex = "#8b949e";
-    [ObservableProperty] private bool _isSelectedFilter;
+    [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] private int _ruleCount;
+    [ObservableProperty] private int _activeRuleCount;
 
     public bool HasPublicIpInfo => !string.IsNullOrWhiteSpace(PublicIpInfo);
+    public string CardBorderHex => IsSelected ? "#58a6ff" : (IsDefault ? "#238636" : "#30363d");
+    public string CardBackgroundHex => IsSelected ? "#132238" : "#0d1117";
+
+    public string RuleBadgeText
+    {
+        get
+        {
+            if (IsDefault)
+            {
+                return RuleCount == 0
+                    ? "Auto (All OS apps)"
+                    : $"Auto + {RuleCount} pinned";
+            }
+
+            if (RuleCount == 0)
+            {
+                return "0 apps";
+            }
+
+            string noun = RuleCount == 1 ? "app" : "apps";
+            return ActiveRuleCount > 0
+                ? $"{RuleCount} {noun} ({ActiveRuleCount} active)"
+                : $"{RuleCount} {noun}";
+        }
+    }
+
+    public string RuleBadgeColorHex
+    {
+        get
+        {
+            if (IsDefault)
+            {
+                return "#3fb950";
+            }
+
+            if (ActiveRuleCount > 0)
+            {
+                return "#58a6ff";
+            }
+
+            return RuleCount > 0 ? "#e6edf3" : "#7d8590";
+        }
+    }
 
     partial void OnPublicIpInfoChanged(string value)
     {
         OnPropertyChanged(nameof(HasPublicIpInfo));
+    }
+
+    partial void OnIsSelectedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CardBorderHex));
+        OnPropertyChanged(nameof(CardBackgroundHex));
+    }
+
+    partial void OnRuleCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(RuleBadgeText));
+        OnPropertyChanged(nameof(RuleBadgeColorHex));
+    }
+
+    partial void OnActiveRuleCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(RuleBadgeText));
+        OnPropertyChanged(nameof(RuleBadgeColorHex));
     }
 }

@@ -14,6 +14,7 @@ public sealed class LocalProxyServerTests
         public string? LastTargetHost { get; private set; }
         public int LastTargetPort { get; private set; }
         public IPAddress? LastBindIp { get; private set; }
+        public int LastInterfaceIndex { get; private set; }
 
         public LoopbackMockConnector(int echoPort)
         {
@@ -28,11 +29,13 @@ public sealed class LocalProxyServerTests
             string fallbackDns,
             bool useBoundDns,
             int connectTimeoutMs,
-            CancellationToken ct)
+            CancellationToken ct,
+            int interfaceIndex = 0)
         {
             LastTargetHost = targetHost;
             LastTargetPort = targetPort;
             LastBindIp = localBindIp;
+            LastInterfaceIndex = interfaceIndex;
 
             var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
             {
@@ -93,6 +96,7 @@ public sealed class LocalProxyServerTests
             RuleName = "Edge",
             AdapterName = "Wi-Fi",
             LocalBindIp = IPAddress.Loopback,
+            InterfaceIndex = 18,
             LocalPort = 0
         }, connector);
 
@@ -135,6 +139,7 @@ public sealed class LocalProxyServerTests
 
             Assert.Equal("example.org", connector.LastTargetHost);
             Assert.Equal(443, connector.LastTargetPort);
+            Assert.Equal(18, connector.LastInterfaceIndex);
             Assert.True(proxy.Counters.TotalConnections >= 1);
             Assert.True(proxy.Counters.BytesSent >= payload.Length);
             Assert.True(proxy.Counters.BytesReceived >= payload.Length);
