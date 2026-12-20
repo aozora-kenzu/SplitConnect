@@ -18,6 +18,8 @@ public sealed class ProxyManagerService : IAsyncDisposable
     private readonly BoundDnsResolver _dnsResolver;
     private readonly IBoundConnector _connector;
     private readonly ConcurrentDictionary<string, LocalProxyServer> _servers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+    private int _disposed;
 
     public event Action<TrafficLogEntry>? LogEmitted;
     public event Action<string, bool>? RuleRunningStateChanged;
@@ -63,97 +65,153 @@ public sealed class ProxyManagerService : IAsyncDisposable
             return (false, $"Port {rule.LocalPort} is invalid. Use a port between 1024 and 65535.");
         }
 
-        // Cek konflik port dengan rule lain yang sedang berjalan
-        foreach (var kv in _servers)
-        {
-            if (!string.Equals(kv.Key, rule.Id, StringComparison.OrdinalIgnoreCase) &&
-                kv.Value.IsRunning &&
-                kv.Value.ActualPort == rule.LocalPort)
-            {
-                return (false, $"Port {rule.LocalPort} is already used by active rule '{kv.Value.Options.RuleName}'.");
-            }
-        }
+        (bool Success, string Message) result;
+        bool notifyStarted = false;
 
-        NetworkAdapterInfo? adapter = _adapterService.ResolveAdapter(rule.AdapterId, rule.AdapterName, cachedAdapters);
-        if (adapter is null)
-        {
-            return (false, $"Target adapter '{rule.AdapterName}' was not found. Refresh adapters or re-select an interface.");
-        }
-
-        if (!adapter.IsUp || !adapter.HasIPv4 || !IPAddress.TryParse(adapter.IPv4Address, out IPAddress? bindIp))
-        {
-            return (false, $"Adapter '{adapter.Name}' is offline or has no valid IPv4 address.");
-        }
-
-        // Hentikan instance lama untuk rule yang sama jika masih berjalan
-        if (_servers.TryRemove(rule.Id, out LocalProxyServer? existing))
-        {
-            await existing.StopAsync().ConfigureAwait(false);
-        }
-
-        var dnsServers = new List<string>();
-        if (!string.IsNullOrWhiteSpace(rule.CustomDnsServer))
-        {
-            dnsServers.Add(rule.CustomDnsServer.Trim());
-        }
-        dnsServers.AddRange(adapter.DnsServers);
-
-        var options = new LocalProxyOptions
-        {
-            RuleId = rule.Id,
-            RuleName = string.IsNullOrWhiteSpace(rule.Name) ? $"Rule-{rule.LocalPort}" : rule.Name,
-            AdapterName = adapter.Name,
-            LocalBindIp = bindIp,
-            InterfaceIndex = adapter.InterfaceIndex,
-            LocalPort = rule.LocalPort,
-            DnsServers = dnsServers,
-            FallbackDns = string.IsNullOrWhiteSpace(settings.DefaultFallbackDns) ? "1.1.1.1" : settings.DefaultFallbackDns,
-            UseBoundDns = rule.UseBoundDns,
-            ConnectTimeoutMs = Math.Clamp(settings.ConnectTimeoutMs, 2000, 60000),
-            LogIndividualConnections = settings.LogIndividualConnections
-        };
-
-        var server = new LocalProxyServer(options, _connector, entry => LogEmitted?.Invoke(entry));
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            server.Start();
-            _servers[rule.Id] = server;
+            // Cek konflik port dengan rule lain yang sedang berjalan
+            foreach (var kv in _servers)
+            {
+                if (!string.Equals(kv.Key, rule.Id, StringComparison.OrdinalIgnoreCase) &&
+                    kv.Value.IsRunning &&
+                    kv.Value.ActualPort == rule.LocalPort)
+                {
+                    return (false, $"Port {rule.LocalPort} is already used by active rule '{kv.Value.Options.RuleName}'.");
+                }
+            }
+
+            NetworkAdapterInfo? adapter = _adapterService.ResolveAdapter(rule.AdapterId, rule.AdapterName, cachedAdapters);
+            if (adapter is null)
+            {
+                return (false, $"Target adapter '{rule.AdapterName}' was not found. Refresh adapters or re-select an interface.");
+            }
+
+            if (!adapter.IsUp || !adapter.HasIPv4 || !IPAddress.TryParse(adapter.IPv4Address, out IPAddress? bindIp))
+            {
+                return (false, $"Adapter '{adapter.Name}' is offline or has no valid IPv4 address.");
+            }
+
+            // Hentikan instance lama untuk rule yang sama jika masih berjalan
+            if (_servers.TryRemove(rule.Id, out LocalProxyServer? existing))
+            {
+                await existing.StopAsync().ConfigureAwait(false);
+            }
+
+            var dnsServers = new List<string>();
+            if (!string.IsNullOrWhiteSpace(rule.CustomDnsServer))
+            {
+                dnsServers.Add(rule.CustomDnsServer.Trim());
+            }
+            dnsServers.AddRange(adapter.DnsServers);
+
+            var options = new LocalProxyOptions
+            {
+                RuleId = rule.Id,
+                RuleName = string.IsNullOrWhiteSpace(rule.Name) ? $"Rule-{rule.LocalPort}" : rule.Name,
+                AdapterName = adapter.Name,
+                LocalBindIp = bindIp,
+                InterfaceIndex = adapter.InterfaceIndex,
+                LocalPort = rule.LocalPort,
+                DnsServers = dnsServers,
+                FallbackDns = string.IsNullOrWhiteSpace(settings.DefaultFallbackDns) ? "1.1.1.1" : settings.DefaultFallbackDns,
+                UseBoundDns = rule.UseBoundDns,
+                ConnectTimeoutMs = Math.Clamp(settings.ConnectTimeoutMs, 2000, 60000),
+                LogIndividualConnections = settings.LogIndividualConnections
+            };
+
+            var server = new LocalProxyServer(options, _connector, entry => LogEmitted?.Invoke(entry));
+            try
+            {
+                server.Start();
+                _servers[rule.Id] = server;
+                notifyStarted = true;
+                result = (true, $"Proxy started on 127.0.0.1:{server.ActualPort} -> {adapter.Name} ({bindIp})");
+            }
+            catch (SocketException sex)
+            {
+                await server.DisposeAsync().ConfigureAwait(false);
+                string err = sex.SocketErrorCode == SocketError.AddressAlreadyInUse
+                    ? $"Port {rule.LocalPort} is already in use by another process."
+                    : $"Failed to bind 127.0.0.1:{rule.LocalPort}: {sex.Message}";
+                EmitSystemLog(LogLevelKind.Error, rule.Name, adapter.Name, err);
+                return (false, err);
+            }
+            catch (Exception ex)
+            {
+                await server.DisposeAsync().ConfigureAwait(false);
+                EmitSystemLog(LogLevelKind.Error, rule.Name, adapter.Name, $"Start error: {ex.Message}");
+                return (false, ex.Message);
+            }
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+
+        if (notifyStarted)
+        {
             RuleRunningStateChanged?.Invoke(rule.Id, true);
-            return (true, $"Proxy started on 127.0.0.1:{server.ActualPort} -> {adapter.Name} ({bindIp})");
         }
-        catch (SocketException sex)
-        {
-            await server.DisposeAsync().ConfigureAwait(false);
-            string err = sex.SocketErrorCode == SocketError.AddressAlreadyInUse
-                ? $"Port {rule.LocalPort} is already in use by another process."
-                : $"Failed to bind 127.0.0.1:{rule.LocalPort}: {sex.Message}";
-            EmitSystemLog(LogLevelKind.Error, rule.Name, adapter.Name, err);
-            return (false, err);
-        }
-        catch (Exception ex)
-        {
-            await server.DisposeAsync().ConfigureAwait(false);
-            EmitSystemLog(LogLevelKind.Error, rule.Name, adapter.Name, $"Start error: {ex.Message}");
-            return (false, ex.Message);
-        }
+
+        return result;
     }
 
     public async Task StopRuleAsync(string ruleId)
     {
-        if (_servers.TryRemove(ruleId, out LocalProxyServer? server))
+        bool stopped;
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
         {
-            await server.StopAsync().ConfigureAwait(false);
+            stopped = await StopRuleCoreAsync(ruleId).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+
+        if (stopped)
+        {
             RuleRunningStateChanged?.Invoke(ruleId, false);
         }
     }
 
     public async Task StopAllAsync()
     {
-        string[] keys = _servers.Keys.ToArray();
-        foreach (string key in keys)
+        var stoppedIds = new List<string>();
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
         {
-            await StopRuleAsync(key).ConfigureAwait(false);
+            string[] keys = _servers.Keys.ToArray();
+            foreach (string key in keys)
+            {
+                if (await StopRuleCoreAsync(key).ConfigureAwait(false))
+                {
+                    stoppedIds.Add(key);
+                }
+            }
         }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+
+        foreach (string id in stoppedIds)
+        {
+            RuleRunningStateChanged?.Invoke(id, false);
+        }
+    }
+
+    private async Task<bool> StopRuleCoreAsync(string ruleId)
+    {
+        if (_servers.TryRemove(ruleId, out LocalProxyServer? server))
+        {
+            await server.StopAsync().ConfigureAwait(false);
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -433,6 +491,12 @@ public sealed class ProxyManagerService : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         await StopAllAsync().ConfigureAwait(false);
+        _lifecycleLock.Dispose();
     }
 }

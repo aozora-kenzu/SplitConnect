@@ -13,9 +13,9 @@
     <!-- Identitas aplikasi & metadata versi -->
     <AssemblyName>SplitConnect</AssemblyName>
     <RootNamespace>SplitConnect.App</RootNamespace>
-    <Version>1.1.1</Version>
-    <AssemblyVersion>1.1.1.0</AssemblyVersion>
-    <FileVersion>1.1.1.0</FileVersion>
+    <Version>1.1.2</Version>
+    <AssemblyVersion>1.1.2.0</AssemblyVersion>
+    <FileVersion>1.1.2.0</FileVersion>
     <Product>SplitConnect</Product>
     <Title>SplitConnect</Title>
     <Description>Portable per-application network adapter router (SOCKS5/HTTP CONNECT + Bound DNS) built with .NET 10 and Avalonia UI 12.</Description>

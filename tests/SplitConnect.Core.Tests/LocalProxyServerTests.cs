@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using SplitConnect.Core.Models;
 using SplitConnect.Core.Networking;
 using Xunit;
 
@@ -331,5 +332,159 @@ public sealed class LocalProxyServerTests
             serverCts.Cancel();
             listener.Stop();
         }
+    }
+
+    private sealed class StubAdapterService : INetworkAdapterService
+    {
+        private readonly NetworkAdapterInfo _adapter = new()
+        {
+            Id = "stub-loopback",
+            Name = "Stub Loopback",
+            Description = "Stub Loopback Adapter",
+            Kind = AdapterKind.Ethernet,
+            IsUp = true,
+            IPv4Address = "127.0.0.1",
+            InterfaceIndex = 1
+        };
+
+        public IReadOnlyList<NetworkAdapterInfo> GetAdapters(bool includeInactive = false) => [_adapter];
+
+        public NetworkAdapterInfo? ResolveAdapter(string adapterId, string adapterName, IReadOnlyList<NetworkAdapterInfo>? cached = null) => _adapter;
+
+        public Task<(bool Success, string Message)> SetDefaultAdapterAsync(
+            NetworkAdapterInfo targetAdapter,
+            IReadOnlyList<NetworkAdapterInfo> allAdapters,
+            CancellationToken ct = default) => Task.FromResult((false, "Not supported in stub"));
+
+        public Task<(bool Success, string Message)> ResetAutomaticMetricsAsync(
+            IReadOnlyList<NetworkAdapterInfo> allAdapters,
+            CancellationToken ct = default) => Task.FromResult((false, "Not supported in stub"));
+    }
+
+    private static int GetFreeLoopbackPort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
+    }
+
+    [Fact]
+    public async Task Start_SecondListenerOnSamePort_ThrowsAddressAlreadyInUse()
+    {
+        var connector = new LoopbackMockConnector(echoPort: 1);
+
+        await using var proxy1 = new LocalProxyServer(new LocalProxyOptions
+        {
+            RuleId = "r-port-1",
+            RuleName = "Proxy 1",
+            AdapterName = "Wi-Fi",
+            LocalBindIp = IPAddress.Loopback,
+            LocalPort = 0
+        }, connector);
+
+        proxy1.Start();
+
+        await using var proxy2 = new LocalProxyServer(new LocalProxyOptions
+        {
+            RuleId = "r-port-2",
+            RuleName = "Proxy 2",
+            AdapterName = "Wi-Fi 2",
+            LocalBindIp = IPAddress.Loopback,
+            LocalPort = proxy1.ActualPort
+        }, connector);
+
+        SocketException ex = Assert.Throws<SocketException>(() => proxy2.Start());
+        Assert.Equal(SocketError.AddressAlreadyInUse, ex.SocketErrorCode);
+        Assert.False(proxy2.IsRunning);
+    }
+
+    [Fact]
+    public async Task ProxyManagerService_StartRuleAsync_RejectsPortAlreadyBoundByExternalListener()
+    {
+        using var external = new TcpListener(IPAddress.Loopback, 0);
+        external.Start();
+        int occupiedPort = ((IPEndPoint)external.LocalEndpoint).Port;
+
+        await using var manager = new ProxyManagerService(
+            new StubAdapterService(),
+            connector: new LoopbackMockConnector(echoPort: 1));
+
+        var rule = new AppRouteRule
+        {
+            Id = "ext-conflict",
+            Name = "ExternalConflict",
+            AdapterId = "stub-loopback",
+            AdapterName = "Stub Loopback",
+            LocalPort = occupiedPort
+        };
+
+        var result = await manager.StartRuleAsync(rule, new AppSettings());
+
+        Assert.False(result.Success);
+        Assert.Contains("already in use", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, manager.RunningCount);
+    }
+
+    [Fact]
+    public async Task ProxyManagerService_ConcurrentStartRulesOnSamePort_AllowsOnlyOneWinner()
+    {
+        int sharedPort = GetFreeLoopbackPort();
+
+        await using var manager = new ProxyManagerService(
+            new StubAdapterService(),
+            connector: new LoopbackMockConnector(echoPort: 1));
+
+        var rule1 = new AppRouteRule
+        {
+            Id = "race-1",
+            Name = "Rule A",
+            AdapterId = "stub-loopback",
+            AdapterName = "Stub Loopback",
+            LocalPort = sharedPort
+        };
+        var rule2 = new AppRouteRule
+        {
+            Id = "race-2",
+            Name = "Rule B",
+            AdapterId = "stub-loopback",
+            AdapterName = "Stub Loopback",
+            LocalPort = sharedPort
+        };
+
+        var settings = new AppSettings();
+        var results = await Task.WhenAll(
+            Task.Run(() => manager.StartRuleAsync(rule1, settings)),
+            Task.Run(() => manager.StartRuleAsync(rule2, settings)));
+
+        Assert.Equal(1, results.Count(r => r.Success));
+        Assert.Equal(1, results.Count(r => !r.Success));
+        Assert.Equal(1, manager.RunningCount);
+    }
+
+    [Fact]
+    public async Task ProxyManagerService_RestartSameRuleOnSamePort_Succeeds()
+    {
+        int port = GetFreeLoopbackPort();
+
+        await using var manager = new ProxyManagerService(
+            new StubAdapterService(),
+            connector: new LoopbackMockConnector(echoPort: 1));
+
+        var rule = new AppRouteRule
+        {
+            Id = "restart-same",
+            Name = "RestartRule",
+            AdapterId = "stub-loopback",
+            AdapterName = "Stub Loopback",
+            LocalPort = port
+        };
+
+        var settings = new AppSettings();
+        var first = await manager.StartRuleAsync(rule, settings);
+        var second = await manager.StartRuleAsync(rule, settings);
+
+        Assert.True(first.Success, first.Message);
+        Assert.True(second.Success, second.Message);
+        Assert.Equal(1, manager.RunningCount);
     }
 }

@@ -83,10 +83,34 @@ public sealed class LocalProxyServer : IAsyncDisposable
             return;
         }
 
-        _cts = new CancellationTokenSource();
-        _listener = new TcpListener(IPAddress.Loopback, _options.LocalPort);
-        _listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-        _listener.Start(backlog: 128);
+        var cts = new CancellationTokenSource();
+        var listener = new TcpListener(IPAddress.Loopback, _options.LocalPort);
+        if (OperatingSystem.IsWindows())
+        {
+            listener.ExclusiveAddressUse = true;
+        }
+
+        try
+        {
+            listener.Start(backlog: 128);
+        }
+        catch
+        {
+            try
+            {
+                listener.Stop();
+            }
+            catch
+            {
+                // Abaikan error saat cleanup listener yang gagal bind
+            }
+
+            cts.Dispose();
+            throw;
+        }
+
+        _cts = cts;
+        _listener = listener;
 
         ActualPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
         _startedAtUtc = DateTimeOffset.UtcNow;

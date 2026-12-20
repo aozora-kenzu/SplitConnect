@@ -2,7 +2,7 @@
 
 <img src="src/SplitConnect.App/Assets/appicon.png" alt="SplitConnect Logo" width="96" height="96" />
 
-<h1>SplitConnect v1 (v1.1.1)</h1>
+<h1>SplitConnect v1 (v1.1.2)</h1>
 
 <p><strong>Portable Windows Per-Application Network Adapter Router</strong><br />
 Built with <strong>.NET 10</strong> + <strong>Avalonia UI 12</strong> &middot; Dual-Protocol SOCKS5 / HTTP CONNECT + <code>IP_UNICAST_IF</code> &amp; Bound DNS &middot; Zed-Inspired Dark Dock UI &amp; Ioskeley Mono</p>
@@ -89,7 +89,7 @@ Instead of relying on DLL injection, kernel drivers, or administrator elevation,
 
 ## Portable Setup & Directory Layout
 
-Build locally or download `SplitConnect.exe` / `SplitConnect-v1.1.1-win-x64-portable.zip` from the [Releases](https://github.com/aozora-kenzu/SplitConnect/releases) page (verify checksum with `.sha256`), and place `SplitConnect.exe` in any writable folder.
+Build locally or download `SplitConnect.exe` / `SplitConnect-v1.1.2-win-x64-portable.zip` from the [Releases](https://github.com/aozora-kenzu/SplitConnect/releases) page (verify checksum with `.sha256`), and place `SplitConnect.exe` in any writable folder.
 
 All runtime files stay inside `data/` alongside `SplitConnect.exe`:
 
@@ -143,7 +143,7 @@ SplitConnect/
 │   ├── SplitConnect.Core/     # Zero-dependency .NET 10 engine (Adapters, IP_UNICAST_IF, Bound DNS, Proxy, Launcher, Storage, Updater)
 │   └── SplitConnect.App/      # Avalonia UI 12 MVVM desktop client, System Tray, GitHub Dark theme, Ioskeley Mono & 38 Hugeicons SVGs
 ├── tests/
-│   └── SplitConnect.Core.Tests/ # Offline xUnit suite (53 tests)
+│   └── SplitConnect.Core.Tests/ # Offline xUnit suite (57 tests)
 └── scripts/
     ├── generate-icon.ps1      # Programmatic multi-size favicon.ico & appicon.png generator
     └── publish.ps1            # Single-file win-x64 release publisher + SHA-256 generator
