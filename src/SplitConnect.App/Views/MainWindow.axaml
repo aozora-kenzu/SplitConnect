@@ -36,8 +36,7 @@
                       IsEnabled="{Binding CanLaunchApp}"
                       Command="{Binding $parent[Window].DataContext.LaunchRuleAppCommand}"
                       CommandParameter="{Binding}"
-                      Padding="10,4"
-                      ToolTip.Tip="Start proxy (if stopped) and launch application bound to this adapter">
+                      Padding="10,4">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                   <controls:HugeIcon NameIcon="rocket-01" Size="13" StrokeHex="#ffffff" />
                   <TextBlock Text="Launch App" FontSize="12" />
@@ -105,10 +104,6 @@
               <Border Classes="pill" VerticalAlignment="Center">
                 <TextBlock Text="{Binding LaunchModeLabel}" FontSize="10.5" Classes="muted" />
               </Border>
-
-              <Border IsVisible="{Binding HasPublicIp}" Background="#132a1c" BorderBrush="#238636" BorderThickness="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
-                <TextBlock Text="{Binding PublicIpBadge}" FontSize="10.5" Foreground="#3fb950" />
-              </Border>
             </StackPanel>
           </DockPanel>
 
@@ -130,29 +125,68 @@
             </DockPanel>
           </Border>
 
-          <!-- Baris 3: Metadata Tambahan (Profile, Bound DNS, Last Host, Notes) -->
-          <WrapPanel Grid.Row="2" Orientation="Horizontal">
-            <Border IsVisible="{Binding UseIsolatedProfile}" Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
-              <TextBlock Text="Isolated Profile" FontSize="10.5" Foreground="#58a6ff" />
+          <!-- Baris 3: Metadata Tambahan (kiri) + Output Detail Verify Public IP (kanan) -->
+          <DockPanel Grid.Row="2" LastChildFill="True">
+            <Border DockPanel.Dock="Right"
+                    IsVisible="{Binding ShowPublicIpDetailPanel}"
+                    Background="{Binding PublicIpPanelBackgroundHex, Converter={x:Static controls:HexToBrushConverter.Instance}}"
+                    BorderBrush="{Binding PublicIpPanelBorderHex, Converter={x:Static controls:HexToBrushConverter.Instance}}"
+                    BorderThickness="1"
+                    CornerRadius="5"
+                    Padding="9,3"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <!-- Sedang memeriksa -->
+                <StackPanel IsVisible="{Binding IsTesting}" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                  <controls:HugeIcon NameIcon="internet" Size="11" StrokeHex="#58a6ff" />
+                  <TextBlock Text="Verifying Public IP..." FontSize="10.5" Foreground="#58a6ff" />
+                </StackPanel>
+
+                <!-- Error -->
+                <StackPanel IsVisible="{Binding IsPublicIpError}" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                  <controls:HugeIcon NameIcon="alert-02" Size="11" StrokeHex="#f85149" />
+                  <TextBlock Text="{Binding PublicIpErrorText}" FontSize="10.5" Foreground="#f85149" MaxWidth="420" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <!-- Sukses: IP · Lokasi · ISP · DNS · Latency · Tipe -->
+                <StackPanel IsVisible="{Binding HasPublicIpSuccess}" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <controls:HugeIcon NameIcon="internet" Size="11" StrokeHex="#3fb950" />
+                  <TextBlock Text="{Binding PublicIpAddress}" FontSize="10.5" FontWeight="SemiBold" Foreground="#3fb950" />
+                  <TextBlock IsVisible="{Binding HasPublicIpLocation}" Text="{Binding PublicIpLocation, StringFormat=· {0}}" FontSize="10.5" Foreground="#e6edf3" />
+                  <TextBlock IsVisible="{Binding HasPublicIpIsp}" Text="{Binding PublicIpIsp, StringFormat=· {0}}" FontSize="10.5" Foreground="#8b949e" MaxWidth="175" TextTrimming="CharacterEllipsis" />
+                  <TextBlock IsVisible="{Binding HasPublicIpDns}" Text="{Binding PublicIpDns, StringFormat=· {0}}" FontSize="10.5" Foreground="#58a6ff" />
+                  <TextBlock Text="{Binding PublicIpLatency, StringFormat=· {0}}" FontSize="10.5" Foreground="#8b949e" />
+                  <Border IsVisible="{Binding HasPublicIpTypeTag}" Background="#0d1117" BorderBrush="#30363d" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding PublicIpTypeTag}" FontSize="9.5" FontWeight="SemiBold" Foreground="{Binding PublicIpTypeColorHex, Converter={x:Static controls:HexToBrushConverter.Instance}}" />
+                  </Border>
+                </StackPanel>
+              </StackPanel>
             </Border>
-            <Border IsVisible="{Binding UseBoundDns}" Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
-              <TextBlock Text="Bound DNS" FontSize="10.5" Foreground="#3fb950" />
-            </Border>
-            <Border IsVisible="{Binding AutoStartProxy}" Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
-              <TextBlock Text="Auto-Start" FontSize="10.5" Foreground="#e3b341" />
-            </Border>
-            <TextBlock IsVisible="{Binding HasLastTarget}"
-                       Text="{Binding LastTargetHost, StringFormat=Last host: {0}}"
-                       FontSize="11"
-                       Classes="dim"
-                       VerticalAlignment="Center"
-                       Margin="6,0,10,0" />
-            <TextBlock IsVisible="{Binding HasNotes}"
-                       Text="{Binding Notes}"
-                       FontSize="11"
-                       Classes="dim"
-                       VerticalAlignment="Center" />
-          </WrapPanel>
+
+            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Border IsVisible="{Binding ShowProfileBadge}" Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
+                <TextBlock Text="{Binding ProfileModeLabel}" FontSize="10.5" Foreground="{Binding ProfileBadgeColorHex, Converter={x:Static controls:HexToBrushConverter.Instance}}" />
+              </Border>
+              <Border IsVisible="{Binding UseBoundDns}" Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
+                <TextBlock Text="Bound DNS" FontSize="10.5" Foreground="#3fb950" />
+              </Border>
+              <Border IsVisible="{Binding AutoStartProxy}" Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
+                <TextBlock Text="Auto-Start" FontSize="10.5" Foreground="#e3b341" />
+              </Border>
+              <TextBlock IsVisible="{Binding HasLastTarget}"
+                         Text="{Binding LastTargetHost, StringFormat=Last host: {0}}"
+                         FontSize="11"
+                         Classes="dim"
+                         VerticalAlignment="Center"
+                         Margin="6,0,10,0" />
+              <TextBlock IsVisible="{Binding HasNotes}"
+                         Text="{Binding Notes}"
+                         FontSize="11"
+                         Classes="dim"
+                         VerticalAlignment="Center" />
+            </WrapPanel>
+          </DockPanel>
         </Grid>
       </Border>
     </DataTemplate>
@@ -185,14 +219,14 @@
 
           <!-- Kanan: Settings, About, dan Window Controls Custom -->
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-            <Button Classes="ghost" Click="OnOpenSettingsClick" ToolTip.Tip="Settings">
+            <Button Classes="ghost" Click="OnOpenSettingsClick">
               <StackPanel Orientation="Horizontal" Spacing="5">
                 <controls:HugeIcon NameIcon="settings-02" Size="14" StrokeHex="#8b949e" />
                 <TextBlock Text="Settings" FontSize="11.5" Classes="muted" />
               </StackPanel>
             </Button>
 
-            <Button Classes="ghost" Click="OnOpenAboutClick" ToolTip.Tip="About &amp; Updates">
+            <Button Classes="ghost" Click="OnOpenAboutClick">
               <StackPanel Orientation="Horizontal" Spacing="5">
                 <controls:HugeIcon NameIcon="information-circle" Size="14" StrokeHex="#58a6ff" />
                 <TextBlock Text="About" FontSize="11.5" Classes="muted" />
@@ -240,110 +274,239 @@
                 BorderThickness="0,0,1,0">
           <DockPanel LastChildFill="True">
             <!-- Header Sidebar -->
-            <Border DockPanel.Dock="Top" Padding="12,10" BorderBrush="#21262d" BorderThickness="0,0,0,1">
-              <StackPanel Spacing="8">
+            <Border DockPanel.Dock="Top" Padding="10,7" BorderBrush="#21262d" BorderThickness="0,0,0,1">
+              <StackPanel Spacing="4">
                 <DockPanel LastChildFill="True">
-                  <Button DockPanel.Dock="Right" Classes="ghost" Command="{Binding RefreshAdaptersCommand}" ToolTip.Tip="Refresh Network Adapters">
-                    <controls:HugeIcon NameIcon="refresh" Size="14" StrokeHex="#58a6ff" />
+                  <Button DockPanel.Dock="Right" Classes="ghost" Padding="4,2" Command="{Binding RefreshAdaptersCommand}" ToolTip.Tip="Refresh Network Adapters">
+                    <controls:HugeIcon NameIcon="refresh" Size="13" StrokeHex="#58a6ff" />
                   </Button>
-                  <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                    <controls:HugeIcon NameIcon="network" Size="15" StrokeHex="#58a6ff" />
+                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <controls:HugeIcon NameIcon="network" Size="14" StrokeHex="#58a6ff" />
                     <TextBlock Text="NETWORK ADAPTERS" Classes="section-title" VerticalAlignment="Center" />
                   </StackPanel>
                 </DockPanel>
 
                 <CheckBox IsChecked="{Binding ShowInactiveAdapters}"
                           Content="Show offline adapters"
-                          FontSize="11" />
+                          FontSize="10.5"
+                          MinHeight="20" />
               </StackPanel>
             </Border>
 
-            <!-- Daftar Kartu Adapter (Klik seluruh kartu untuk membuka halaman jaringan) -->
-            <ScrollViewer Padding="10">
-              <ItemsControl ItemsSource="{Binding Adapters}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <Border Background="{Binding CardBackgroundHex, Converter={x:Static controls:HexToBrushConverter.Instance}}"
-                            BorderBrush="{Binding CardBorderHex, Converter={x:Static controls:HexToBrushConverter.Instance}}"
-                            BorderThickness="1"
-                            CornerRadius="6"
-                            Padding="10"
-                            Margin="0,0,0,8"
-                            Cursor="Hand"
-                            Tag="{Binding}"
-                            PointerPressed="OnAdapterCardPointerPressed"
-                            ToolTip.Tip="Click to view and manage applications handled by this network">
-                      <StackPanel Spacing="6">
-                        <DockPanel LastChildFill="True">
-                          <Button DockPanel.Dock="Right"
-                                  Classes="ghost"
-                                  Padding="5,2"
-                                  IsEnabled="{Binding !IsTesting}"
-                                  Command="{Binding $parent[Window].DataContext.TestAdapterCommand}"
-                                  CommandParameter="{Binding}"
-                                  ToolTip.Tip="Test connectivity &amp; check Public IP via this adapter">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                              <controls:HugeIcon NameIcon="internet" Size="12" StrokeHex="#3fb950" />
-                              <TextBlock Text="Test IP" FontSize="10.5" Foreground="#3fb950" />
-                            </StackPanel>
-                          </Button>
+            <!-- Isi Sidebar: Daftar Adapter Compact (atas) + Panel OpenVPN Collapsible (bawah) -->
+            <Grid RowDefinitions="*,Auto">
+              <ScrollViewer Grid.Row="0" Padding="8,6">
+                <ItemsControl ItemsSource="{Binding Adapters}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Background="{Binding CardBackgroundHex, Converter={x:Static controls:HexToBrushConverter.Instance}}"
+                              BorderBrush="{Binding CardBorderHex, Converter={x:Static controls:HexToBrushConverter.Instance}}"
+                              BorderThickness="1"
+                              CornerRadius="5"
+                              Padding="8,6"
+                              Margin="0,0,0,5"
+                              Cursor="Hand"
+                              Tag="{Binding}"
+                              PointerPressed="OnAdapterCardPointerPressed">
+                        <StackPanel Spacing="3">
+                          <!-- Baris 1: Icon + Nama + DEFAULT + Test IP -->
+                          <DockPanel LastChildFill="True">
+                            <Button DockPanel.Dock="Right"
+                                    Classes="ghost"
+                                    Padding="4,1"
+                                    IsEnabled="{Binding !IsTesting}"
+                                    Command="{Binding $parent[Window].DataContext.TestAdapterCommand}"
+                                    CommandParameter="{Binding}">
+                              <StackPanel Orientation="Horizontal" Spacing="3">
+                                <controls:HugeIcon NameIcon="internet" Size="11" StrokeHex="#3fb950" />
+                                <TextBlock Text="Test IP" FontSize="10" Foreground="#3fb950" />
+                              </StackPanel>
+                            </Button>
 
-                          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <controls:HugeIcon NameIcon="{Binding IconName}" Size="15" StrokeHex="{Binding IconColorHex}" />
-                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="112" VerticalAlignment="Center" />
-                            <Border IsVisible="{Binding IsDefault}"
-                                    Background="#132a1c"
-                                    BorderBrush="#238636"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="5,1"
-                                    VerticalAlignment="Center">
-                              <TextBlock Text="DEFAULT" FontSize="9" FontWeight="Bold" Foreground="#3fb950" />
-                            </Border>
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                              <controls:HugeIcon NameIcon="{Binding IconName}" Size="13" StrokeHex="{Binding IconColorHex}" />
+                              <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="11.5" TextTrimming="CharacterEllipsis" MaxWidth="135" VerticalAlignment="Center" />
+                              <Border IsVisible="{Binding IsDefault}"
+                                      Background="#132a1c"
+                                      BorderBrush="#238636"
+                                      BorderThickness="1"
+                                      CornerRadius="6"
+                                      Padding="4,0"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="DEFAULT" FontSize="8.5" FontWeight="Bold" Foreground="#3fb950" />
+                              </Border>
+                            </StackPanel>
+                          </DockPanel>
+
+                          <!-- Baris 2: SSID Wi-Fi (jika terkoneksi) atau deskripsi singkat -->
+                          <StackPanel IsVisible="{Binding HasWifiSsid}" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <controls:HugeIcon NameIcon="wifi-01" Size="10" StrokeHex="#58a6ff" />
+                            <TextBlock Text="{Binding WifiSsidDisplay}" FontSize="10.5" FontWeight="SemiBold" Foreground="#58a6ff" TextTrimming="CharacterEllipsis" />
                           </StackPanel>
-                        </DockPanel>
+                          <TextBlock IsVisible="{Binding !HasWifiSsid}" Text="{Binding Description}" FontSize="10" Classes="dim" TextTrimming="CharacterEllipsis" />
 
-                        <TextBlock Text="{Binding Description}" FontSize="10.5" Classes="dim" TextTrimming="CharacterEllipsis" />
+                          <!-- Baris 3: IPv4 + Gateway (kiri) & Badge jumlah rule (kanan) -->
+                          <DockPanel LastChildFill="True">
+                            <Border DockPanel.Dock="Right" Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding CompactRuleBadgeText}"
+                                         FontSize="9.5"
+                                         Foreground="{Binding RuleBadgeColorHex, Converter={x:Static controls:HexToBrushConverter.Instance}}" />
+                            </Border>
 
-                        <WrapPanel Orientation="Horizontal">
-                          <Border Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,5,4">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                              <Ellipse Width="6" Height="6" Fill="{Binding StatusColorHex, Converter={x:Static controls:HexToBrushConverter.Instance}}" />
-                              <TextBlock Text="{Binding IPv4Address}" FontSize="11" Foreground="#e6edf3" />
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                              <Ellipse Width="5" Height="5" Fill="{Binding StatusColorHex, Converter={x:Static controls:HexToBrushConverter.Instance}}" />
+                              <TextBlock Text="{Binding IPv4Address}" FontSize="10.5" Foreground="#e6edf3" />
+                              <TextBlock Text="{Binding GatewayDisplay}" FontSize="9.5" Classes="dim" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                          </Border>
-                          <Border Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,5,4">
-                            <TextBlock Text="{Binding KindLabel}" FontSize="10.5" Classes="muted" />
-                          </Border>
-                          <Border Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,5,4">
-                            <TextBlock Text="{Binding RuleBadgeText}"
-                                       FontSize="10.5"
-                                       Foreground="{Binding RuleBadgeColorHex, Converter={x:Static controls:HexToBrushConverter.Instance}}" />
-                          </Border>
-                        </WrapPanel>
+                          </DockPanel>
 
-                        <StackPanel Orientation="Horizontal" Spacing="10">
-                          <TextBlock Text="{Binding GatewayDisplay}" FontSize="10.5" Classes="dim" />
-                          <TextBlock Text="{Binding DnsDisplay}" FontSize="10.5" Classes="dim" TextTrimming="CharacterEllipsis" />
+                          <!-- Baris 4 (opsional): Hasil Test IP ringkas -->
+                          <Border IsVisible="{Binding HasPublicIpInfo}"
+                                  Background="#161b22"
+                                  BorderBrush="#21262d"
+                                  BorderThickness="1"
+                                  CornerRadius="4"
+                                  Padding="5,2"
+                                  Margin="0,1,0,0">
+                            <TextBlock Text="{Binding PublicIpInfo}"
+                                       FontSize="10"
+                                       Foreground="{Binding PublicIpColorHex, Converter={x:Static controls:HexToBrushConverter.Instance}}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </Border>
                         </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
 
-                        <Border IsVisible="{Binding HasPublicIpInfo}"
-                                Background="#161b22"
-                                BorderBrush="#21262d"
-                                BorderThickness="1"
-                                CornerRadius="4"
-                                Padding="6,3">
-                          <TextBlock Text="{Binding PublicIpInfo}"
-                                     FontSize="10.5"
-                                     Foreground="{Binding PublicIpColorHex, Converter={x:Static controls:HexToBrushConverter.Instance}}"
-                                     TextTrimming="CharacterEllipsis" />
+              <!-- Panel Bawah Sidebar: OpenVPN (.ovpn) Collapsible (default terlipat) -->
+              <Border Grid.Row="1" BorderBrush="#30363d" BorderThickness="0,1,0,0" Background="#12161d">
+                <DockPanel LastChildFill="True">
+                  <Border DockPanel.Dock="Top" Padding="10,7" BorderBrush="#21262d" BorderThickness="0,0,0,1">
+                    <DockPanel LastChildFill="True">
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button Classes="ghost" Padding="4,2" Click="OnImportVpnClick" ToolTip.Tip="Import .ovpn profile">
+                          <controls:HugeIcon NameIcon="plus" Size="13" StrokeHex="#bc8cff" />
+                        </Button>
+                        <Button Classes="ghost" Padding="4,2" Command="{Binding ToggleVpnPanelCommand}" ToolTip.Tip="Expand / Collapse OpenVPN">
+                          <controls:HugeIcon NameIcon="{Binding VpnToggleIcon}" Size="13" StrokeHex="#8b949e" />
+                        </Button>
+                      </StackPanel>
+
+                      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <controls:HugeIcon NameIcon="shield-check" Size="13" StrokeHex="#bc8cff" />
+                        <TextBlock Text="OPENVPN" Classes="section-title" VerticalAlignment="Center" />
+                        <Border Background="#0d1117" BorderBrush="#21262d" BorderThickness="1" CornerRadius="8" Padding="6,1" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding VpnCompactStatusText}"
+                                     FontSize="9.5"
+                                     Foreground="{Binding VpnCompactStatusColorHex, Converter={x:Static controls:HexToBrushConverter.Instance}}" />
                         </Border>
                       </StackPanel>
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
+                    </DockPanel>
+                  </Border>
+
+                  <ScrollViewer IsVisible="{Binding IsVpnPanelExpanded}" MaxHeight="225" Padding="8,6">
+                    <StackPanel Spacing="6">
+                      <!-- Banner Setup Otomatis (muncul jika binary/driver virtual belum terpasang) -->
+                      <Border IsVisible="{Binding NeedsOpenVpnDriverOrBinary}"
+                              Background="#241c0d"
+                              BorderBrush="#9e6a03"
+                              BorderThickness="1"
+                              CornerRadius="5"
+                              Padding="8,7">
+                        <StackPanel Spacing="5">
+                          <TextBlock IsVisible="{Binding !IsInstallingOpenVpn}"
+                                     Text="Virtual VPN driver (TAP/Wintun) is needed to create tunnels."
+                                     FontSize="10"
+                                     Foreground="#e3b341"
+                                     TextWrapping="Wrap" />
+                          <TextBlock IsVisible="{Binding IsInstallingOpenVpn}"
+                                     Text="{Binding OpenVpnInstallStatusText}"
+                                     FontSize="10"
+                                     Foreground="#58a6ff"
+                                     TextWrapping="Wrap" />
+                          <ProgressBar IsVisible="{Binding IsInstallingOpenVpn}"
+                                       Minimum="0"
+                                       Maximum="100"
+                                       Value="{Binding OpenVpnInstallPercent}"
+                                       Height="4"
+                                       Foreground="#3fb950"
+                                       Background="#21262d" />
+                          <Button Classes="primary"
+                                  Command="{Binding InstallOpenVpnPortableOrDriverCommand}"
+                                  IsEnabled="{Binding !IsInstallingOpenVpn}"
+                                  HorizontalAlignment="Stretch"
+                                  Padding="8,3">
+                            <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center">
+                              <controls:HugeIcon NameIcon="download-04" Size="11" StrokeHex="#ffffff" />
+                              <TextBlock Text="{Binding OpenVpnSetupButtonText}" FontSize="10.5" />
+                            </StackPanel>
+                          </Button>
+                        </StackPanel>
+                      </Border>
+
+                      <TextBlock IsVisible="{Binding HasNoVpnProfiles}"
+                                 Text="Import a .ovpn file to add a Split-Only VPN tunnel adapter."
+                                 FontSize="10.5"
+                                 Classes="dim"
+                                 TextWrapping="Wrap"
+                                 Margin="2,2" />
+
+                      <ItemsControl ItemsSource="{Binding VpnProfiles}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Border Background="#0d1117" BorderBrush="#30363d" BorderThickness="1" CornerRadius="6" Padding="9,8" Margin="0,0,0,6">
+                              <StackPanel Spacing="5">
+                                <DockPanel LastChildFill="True">
+                                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2">
+                                    <Button Classes="ghost" Padding="4,2" Click="OnEditVpnClick" Tag="{Binding}" ToolTip.Tip="Edit VPN profile">
+                                      <controls:HugeIcon NameIcon="edit-02" Size="12" StrokeHex="#e3b341" />
+                                    </Button>
+                                    <Button Classes="ghost" Padding="4,2" Click="OnDeleteVpnClick" Tag="{Binding}" ToolTip.Tip="Delete VPN profile">
+                                      <controls:HugeIcon NameIcon="delete-02" Size="12" StrokeHex="#f85149" />
+                                    </Button>
+                                  </StackPanel>
+
+                                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="{Binding StatusColorHex, Converter={x:Static controls:HexToBrushConverter.Instance}}" />
+                                    <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="140" />
+                                    <Border Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="5,1">
+                                      <TextBlock Text="{Binding ModeLabel}"
+                                                 FontSize="9.5"
+                                                 Foreground="{Binding ModeBadgeColorHex, Converter={x:Static controls:HexToBrushConverter.Instance}}" />
+                                    </Border>
+                                  </StackPanel>
+                                </DockPanel>
+
+                                <DockPanel LastChildFill="True">
+                                  <Button DockPanel.Dock="Right"
+                                          Padding="7,2"
+                                          Click="OnToggleVpnConnectionClick"
+                                          Tag="{Binding}">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                      <controls:HugeIcon NameIcon="{Binding ActionIcon}" Size="11" StrokeHex="{Binding ActionIconHex}" />
+                                      <TextBlock Text="{Binding ActionLabel}" FontSize="10.5" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                  </Button>
+
+                                  <TextBlock Text="{Binding SubtitleText}"
+                                             FontSize="10"
+                                             Classes="dim"
+                                             VerticalAlignment="Center"
+                                             TextTrimming="CharacterEllipsis"
+                                             Margin="0,0,6,0" />
+                                </DockPanel>
+                              </StackPanel>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </ScrollViewer>
+                </DockPanel>
+              </Border>
+            </Grid>
           </DockPanel>
         </Border>
 
@@ -368,8 +531,17 @@
                   </Button>
 
                   <Button Classes="ghost"
-                          Click="OnAddRuleClick"
-                          ToolTip.Tip="Optional: explicitly pin an app to this adapter so it stays bound even if Windows changes the default route metric later">
+                          Command="{Binding ResetAutoMetricsCommand}"
+                          IsEnabled="{Binding !IsUpdatingDefaultNetwork}"
+                          ToolTip.Tip="Restore Windows automatic IPv4 metrics on all active adapters (requires UAC)">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                      <controls:HugeIcon NameIcon="refresh" Size="13" StrokeHex="#8b949e" />
+                      <TextBlock Text="Reset Auto Metric" FontSize="11.5" Classes="muted" />
+                    </StackPanel>
+                  </Button>
+
+                  <Button Classes="ghost"
+                          Click="OnAddRuleClick">
                     <StackPanel Orientation="Horizontal" Spacing="5">
                       <controls:HugeIcon NameIcon="plus" Size="13" StrokeHex="#8b949e" />
                       <TextBlock Text="Pin App (Optional)" FontSize="11.5" Classes="muted" />
@@ -385,6 +557,12 @@
                   </Border>
                   <Border Classes="pill" VerticalAlignment="Center">
                     <TextBlock Text="{Binding SelectedAdapter.IPv4Address}" FontSize="11" Foreground="#e6edf3" />
+                  </Border>
+                  <Border IsVisible="{Binding SelectedAdapter.HasWifiSsid}" Classes="pill" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                      <controls:HugeIcon NameIcon="wifi-01" Size="11" StrokeHex="#58a6ff" />
+                      <TextBlock Text="{Binding SelectedAdapter.WifiSsidDisplay}" FontSize="10.5" Foreground="#58a6ff" />
+                    </StackPanel>
                   </Border>
                   <Border IsVisible="{Binding SelectedAdapter.HasInterfaceIndex}" Classes="pill" VerticalAlignment="Center">
                     <TextBlock Text="{Binding SelectedAdapter.InterfaceIndexDisplay}" FontSize="10.5" Classes="muted" />
@@ -452,16 +630,29 @@
                         <DataTemplate>
                           <Border Background="#0d1117" BorderBrush="#30363d" BorderThickness="1" CornerRadius="6" Padding="12,9" Margin="0,0,0,8">
                             <DockPanel LastChildFill="True">
-                              <Button DockPanel.Dock="Right"
-                                      Classes="primary"
-                                      Padding="10,4"
-                                      Command="{Binding $parent[Window].DataContext.SelectAdapterCommand}"
-                                      CommandParameter="{Binding}">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                  <TextBlock Text="Manage Apps" FontSize="11.5" />
-                                  <controls:HugeIcon NameIcon="arrow-right-01" Size="12" StrokeHex="#ffffff" />
-                                </StackPanel>
-                              </Button>
+                              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button IsVisible="{Binding CanSetAsDefault}"
+                                        IsEnabled="{Binding !$parent[Window].DataContext.IsUpdatingDefaultNetwork}"
+                                        Command="{Binding $parent[Window].DataContext.SetAdapterAsDefaultCommand}"
+                                        CommandParameter="{Binding}"
+                                        Padding="9,4"
+                                        ToolTip.Tip="Make this network the Windows Default adapter (requires UAC)">
+                                  <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <controls:HugeIcon NameIcon="checkmark-circle-02" Size="12" StrokeHex="#3fb950" />
+                                    <TextBlock Text="Set Default" FontSize="11.5" />
+                                  </StackPanel>
+                                </Button>
+
+                                <Button Classes="primary"
+                                        Padding="10,4"
+                                        Command="{Binding $parent[Window].DataContext.SelectAdapterCommand}"
+                                        CommandParameter="{Binding}">
+                                  <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Text="Manage Apps" FontSize="11.5" />
+                                    <controls:HugeIcon NameIcon="arrow-right-01" Size="12" StrokeHex="#ffffff" />
+                                  </StackPanel>
+                                </Button>
+                              </StackPanel>
 
                               <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                 <controls:HugeIcon NameIcon="{Binding IconName}" Size="16" StrokeHex="{Binding IconColorHex}" />
@@ -469,6 +660,12 @@
                                   <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding IPv4Address}" FontSize="11" Classes="muted" VerticalAlignment="Center" />
+                                    <Border IsVisible="{Binding HasWifiSsid}" Background="#132238" BorderBrush="#1f3a5f" BorderThickness="1" CornerRadius="4" Padding="6,1">
+                                      <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <controls:HugeIcon NameIcon="wifi-01" Size="10" StrokeHex="#58a6ff" />
+                                        <TextBlock Text="{Binding WifiSsidDisplay}" FontSize="10.5" Foreground="#58a6ff" />
+                                      </StackPanel>
+                                    </Border>
                                     <Border Background="#161b22" BorderBrush="#21262d" BorderThickness="1" CornerRadius="4" Padding="6,1">
                                       <TextBlock Text="{Binding RuleBadgeText}"
                                                  FontSize="10.5"
@@ -547,27 +744,44 @@
                   <Border Classes="pill" VerticalAlignment="Center">
                     <TextBlock Text="{Binding SelectedAdapter.IPv4Address}" FontSize="11" Foreground="#e6edf3" />
                   </Border>
+                  <Border IsVisible="{Binding SelectedAdapter.HasWifiSsid}" Classes="pill" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                      <controls:HugeIcon NameIcon="wifi-01" Size="11" StrokeHex="#58a6ff" />
+                      <TextBlock Text="{Binding SelectedAdapter.WifiSsidDisplay}" FontSize="10.5" Foreground="#58a6ff" />
+                    </StackPanel>
+                  </Border>
                   <Border IsVisible="{Binding SelectedAdapter.HasInterfaceIndex}" Classes="pill" VerticalAlignment="Center">
                     <TextBlock Text="{Binding SelectedAdapter.InterfaceIndexDisplay}" FontSize="10.5" Classes="muted" />
                   </Border>
 
                   <Border Width="1" Height="18" Background="#30363d" Margin="4,0" VerticalAlignment="Center" />
 
-                  <Button Classes="primary" Click="OnAddRuleClick" ToolTip.Tip="Add an application rule routed through this adapter">
+                  <Button Classes="primary" Click="OnAddRuleClick">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                       <controls:HugeIcon NameIcon="plus" Size="14" StrokeHex="#ffffff" />
                       <TextBlock Text="Add App" FontSize="12" />
                     </StackPanel>
                   </Button>
 
-                  <Button Command="{Binding StartAllRulesCommand}" ToolTip.Tip="Start all stopped proxy rules on this adapter">
+                  <Button IsVisible="{Binding SelectedAdapter.CanSetAsDefault}"
+                          Command="{Binding SetAdapterAsDefaultCommand}"
+                          CommandParameter="{Binding SelectedAdapter}"
+                          IsEnabled="{Binding !IsUpdatingDefaultNetwork}"
+                          ToolTip.Tip="Make this adapter the Windows Default network (requires UAC)">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                      <controls:HugeIcon NameIcon="checkmark-circle-02" Size="13" StrokeHex="#3fb950" />
+                      <TextBlock Text="Set Default" FontSize="12" />
+                    </StackPanel>
+                  </Button>
+
+                  <Button Command="{Binding StartAllRulesCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                       <controls:HugeIcon NameIcon="play" Size="13" StrokeHex="#3fb950" />
                       <TextBlock Text="Start All" FontSize="12" />
                     </StackPanel>
                   </Button>
 
-                  <Button Command="{Binding StopAllRulesCommand}" ToolTip.Tip="Stop all running proxy rules on this adapter">
+                  <Button Command="{Binding StopAllRulesCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                       <controls:HugeIcon NameIcon="stop" Size="13" StrokeHex="#f85149" />
                       <TextBlock Text="Stop All" FontSize="12" />
@@ -682,7 +896,7 @@
           <Border Background="#161b22" Padding="12,5" BorderBrush="#21262d" BorderThickness="0,0,0,1">
             <DockPanel LastChildFill="True">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
-                <Button Classes="ghost" Command="{Binding ClearLogsCommand}" Padding="6,2" ToolTip.Tip="Clear Live Logs">
+                <Button Classes="ghost" Command="{Binding ClearLogsCommand}" Padding="6,2">
                   <StackPanel Orientation="Horizontal" Spacing="4">
                     <controls:HugeIcon NameIcon="delete-02" Size="12" StrokeHex="#8b949e" />
                     <TextBlock Text="Clear" FontSize="11" Classes="muted" />

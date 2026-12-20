@@ -30,20 +30,38 @@ public sealed record NetworkAdapterInfo
     public string MacAddress { get; init; } = string.Empty;
     public int InterfaceIndex { get; init; }
     public bool IsDefault { get; init; }
+    public string WifiSsid { get; init; } = string.Empty;
+    public int WifiSignalPercent { get; init; } = -1;
     public bool HasGateway => !string.IsNullOrWhiteSpace(GatewayAddress);
     public bool HasIPv4 => !string.IsNullOrWhiteSpace(IPv4Address);
+    public bool HasWifiSsid => !string.IsNullOrWhiteSpace(WifiSsid);
 
     /// <summary>
     /// Label ringkas yang mudah dibaca pada dropdown atau sidebar UI.
     /// </summary>
-    public string DisplayLabel => HasIPv4
-        ? $"{Name} ({IPv4Address})"
-        : $"{Name} (No IPv4)";
+    public string DisplayLabel
+    {
+        get
+        {
+            if (HasWifiSsid && HasIPv4)
+            {
+                return $"{Name} · {WifiSsid} ({IPv4Address})";
+            }
+            return HasIPv4 ? $"{Name} ({IPv4Address})" : $"{Name} (No IPv4)";
+        }
+    }
 
     /// <summary>
     /// Label cepat untuk dropdown pemilihan jaringan pada kartu rule.
     /// </summary>
-    public string QuickLabel => IsDefault ? $"{Name} (Default)" : Name;
+    public string QuickLabel
+    {
+        get
+        {
+            string baseName = HasWifiSsid ? $"{Name} ({WifiSsid})" : Name;
+            return IsDefault ? $"{baseName} (Default)" : baseName;
+        }
+    }
 
     /// <summary>
     /// Label jenis adapter dalam bahasa Inggris untuk UI.

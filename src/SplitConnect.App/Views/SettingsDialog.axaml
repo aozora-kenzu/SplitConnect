@@ -64,6 +64,52 @@
         <CheckBox x:Name="WriteFileLogsCheck" Content="Write daily log files to portable data/logs/" />
       </StackPanel>
 
+      <!-- Appearance & Animations -->
+      <StackPanel Spacing="8">
+        <TextBlock Text="APPEARANCE &amp; ANIMATIONS" Classes="section-title" />
+        <CheckBox x:Name="ForceSmoothAnimationsCheck"
+                  Content="Force smooth UI animations &amp; transitions (overrides Windows Animation Effects off)" />
+      </StackPanel>
+
+      <!-- OpenVPN Engine -->
+      <StackPanel Spacing="6">
+        <DockPanel LastChildFill="True">
+          <Button DockPanel.Dock="Right"
+                  x:Name="DownloadOpenVpnBtn"
+                  Classes="primary"
+                  IsVisible="False"
+                  Click="OnDownloadOpenVpnClick"
+                  Padding="8,3"
+                  Margin="8,0,0,0">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <controls:HugeIcon NameIcon="download-04" Size="12" StrokeHex="#ffffff" />
+              <TextBlock x:Name="DownloadOpenVpnBtnText" Text="Download Portable + Driver" FontSize="11" />
+            </StackPanel>
+          </Button>
+          <TextBlock Text="OPENVPN ENGINE" Classes="section-title" VerticalAlignment="Center" />
+        </DockPanel>
+        <TextBlock x:Name="OpenVpnStatusText" FontSize="11" TextWrapping="Wrap" Classes="muted" />
+        <ProgressBar x:Name="OpenVpnDownloadBar"
+                     IsVisible="False"
+                     Minimum="0"
+                     Maximum="100"
+                     Height="5"
+                     Foreground="#3fb950"
+                     Background="#21262d" />
+        <Grid ColumnDefinitions="*,6,Auto,6,Auto">
+          <TextBox Grid.Column="0" x:Name="CustomOpenVpnBox" PlaceholderText="Auto-detect (data/tools/openvpn/ or installed OpenVPN)" />
+          <Button Grid.Column="2" Click="OnBrowseOpenVpnClick" Padding="8,4">
+            <TextBlock Text="Browse" FontSize="11.5" />
+          </Button>
+          <Button Grid.Column="4" Click="OnOpenToolsFolderClick" Padding="8,4">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <controls:HugeIcon NameIcon="folder-01" Size="12" StrokeHex="#e3b341" />
+              <TextBlock Text="tools/" FontSize="11.5" />
+            </StackPanel>
+          </Button>
+        </Grid>
+      </StackPanel>
+
       <Border Height="1" Background="#21262d" />
 
       <!-- Footer -->

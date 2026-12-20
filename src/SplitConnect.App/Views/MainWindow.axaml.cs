@@ -4,9 +4,11 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using SplitConnect.App.ViewModels;
 using SplitConnect.Core.Models;
 using SplitConnect.Core.Storage;
+using SplitConnect.Core.Vpn;
 
 namespace SplitConnect.App.Views;
 
@@ -32,6 +34,13 @@ public sealed partial class MainWindow : Window
         DataContext = _vm;
 
         RestoreWindowState();
+        Classes.Set("smooth-animations", _vm.Settings.ForceSmoothAnimations);
+
+        _vm.SettingsApplied += updated =>
+        {
+            Dispatcher.UIThread.Post(() =>
+                Classes.Set("smooth-animations", updated.ForceSmoothAnimations));
+        };
 
         Opened += async (_, _) => await _vm.InitializeAsync();
         Closing += OnWindowClosing;
@@ -199,7 +208,7 @@ public sealed partial class MainWindow : Window
         AppRouteRule? result = await dialog.ShowDialog<AppRouteRule?>(this);
         if (result is not null)
         {
-            _vm.AddOrUpdateRule(result, isNew: true);
+            await _vm.AddOrUpdateRuleAsync(result, isNew: true);
         }
     }
 
@@ -214,7 +223,7 @@ public sealed partial class MainWindow : Window
         AppRouteRule? result = await dialog.ShowDialog<AppRouteRule?>(this);
         if (result is not null)
         {
-            _vm.AddOrUpdateRule(result, isNew: false);
+            await _vm.AddOrUpdateRuleAsync(result, isNew: false);
         }
     }
 
@@ -272,11 +281,15 @@ public sealed partial class MainWindow : Window
 
     private async void OnOpenSettingsClick(object? sender, RoutedEventArgs e)
     {
-        var dialog = new SettingsDialog(_vm.Settings, _paths);
+        var dialog = new SettingsDialog(_vm.Settings, _paths, onOpenVpnInstalled: () => _vm.RefreshOpenVpnBinaryStatus());
         AppSettings? updated = await dialog.ShowDialog<AppSettings?>(this);
         if (updated is not null)
         {
             _vm.ApplySettings(updated);
+        }
+        else
+        {
+            _vm.RefreshOpenVpnBinaryStatus();
         }
     }
 
@@ -284,5 +297,113 @@ public sealed partial class MainWindow : Window
     {
         var dialog = new AboutDialog(_vm);
         await dialog.ShowDialog(this);
+    }
+
+    private async void OnImportVpnClick(object? sender, RoutedEventArgs e)
+    {
+        var draft = new OpenVpnProfile
+        {
+            SplitOnlyMode = true,
+            SplitRouteMetric = 500,
+            UseWintun = false
+        };
+
+        var dialog = new OpenVpnProfileDialog(
+            draft,
+            _vm.VpnService,
+            _paths,
+            _vm.Settings,
+            isNew: true,
+            onBinaryInstalled: () => _vm.RefreshOpenVpnBinaryStatus());
+        OpenVpnProfileDialogResult? result = await dialog.ShowDialog<OpenVpnProfileDialogResult?>(this);
+        _vm.RefreshOpenVpnBinaryStatus();
+        if (result is not null)
+        {
+            _vm.AddOrUpdateVpnProfile(result.Profile, result.ImportedSourceOvpnPath, isNew: true);
+        }
+    }
+
+    private async void OnEditVpnClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: VpnProfileItemViewModel vpnVm })
+        {
+            return;
+        }
+
+        var dialog = new OpenVpnProfileDialog(
+            vpnVm.Model,
+            _vm.VpnService,
+            _paths,
+            _vm.Settings,
+            isNew: false,
+            onBinaryInstalled: () => _vm.RefreshOpenVpnBinaryStatus());
+        OpenVpnProfileDialogResult? result = await dialog.ShowDialog<OpenVpnProfileDialogResult?>(this);
+        _vm.RefreshOpenVpnBinaryStatus();
+        if (result is not null)
+        {
+            _vm.AddOrUpdateVpnProfile(result.Profile, result.ImportedSourceOvpnPath, isNew: false);
+        }
+    }
+
+    private async void OnDeleteVpnClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: VpnProfileItemViewModel vpnVm })
+        {
+            return;
+        }
+
+        var confirm = new ConfirmDialog(
+            "Delete OpenVPN Profile",
+            $"Remove '{vpnVm.Name}' and delete its imported .ovpn file from data/vpn/? Active connections for this profile will be disconnected.",
+            confirmLabel: "Delete Profile",
+            isDanger: true);
+
+        bool approved = await confirm.ShowDialog<bool>(this);
+        if (approved)
+        {
+            await _vm.DeleteVpnProfileAsync(vpnVm);
+        }
+    }
+
+    private async void OnToggleVpnConnectionClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: VpnProfileItemViewModel vpnVm })
+        {
+            return;
+        }
+
+        if (_vm.VpnService.IsConnectedOrConnecting(vpnVm.Id))
+        {
+            await _vm.ToggleVpnConnectionAsync(vpnVm);
+            return;
+        }
+
+        OpenVpnBinaryInfo info = _vm.VpnService.DetectOpenVpnBinary(_vm.Settings.CustomOpenVpnExecutablePath);
+        if (!info.IsFullyReady)
+        {
+            string message = !info.IsAvailable
+                ? "OpenVPN portable binary and Windows virtual adapter drivers (TAP-Windows6 + Wintun) are not set up yet. Download and install them automatically now? (One-time UAC prompt for the driver.)"
+                : "Windows does not have an OpenVPN virtual adapter driver (TAP-Windows6 / Wintun) installed yet. Install the official drivers automatically now? (One-time UAC prompt, no OpenVPN GUI bloat.)";
+
+            var confirm = new ConfirmDialog(
+                "Install OpenVPN Virtual Driver",
+                message,
+                confirmLabel: "Install Now",
+                isDanger: false);
+
+            bool approved = await confirm.ShowDialog<bool>(this);
+            if (!approved)
+            {
+                return;
+            }
+
+            await _vm.InstallOpenVpnPortableOrDriverAsync();
+            if (!_vm.VpnService.DetectOpenVpnBinary(_vm.Settings.CustomOpenVpnExecutablePath).IsFullyReady)
+            {
+                return;
+            }
+        }
+
+        await _vm.ToggleVpnConnectionAsync(vpnVm);
     }
 }

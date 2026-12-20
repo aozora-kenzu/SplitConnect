@@ -60,12 +60,6 @@ public sealed class BoundDnsResolver
             return new DnsResolutionResult(ipv4, "system", false);
         }
 
-        string cacheKey = $"{localBindIp}|{interfaceIndex}|{trimmedHost}";
-        if (_cache.TryGetValue(cacheKey, out CacheEntry? cached) && cached.ExpiresAtUtc > DateTimeOffset.UtcNow)
-        {
-            return new DnsResolutionResult(cached.Address, cached.DnsServerUsed, true);
-        }
-
         // Susun daftar kandidat server DNS (DNS adapter -> fallback user -> 1.1.1.1 -> 8.8.8.8)
         var candidates = new List<IPAddress>();
         void AddCandidate(string? ipText)
@@ -87,6 +81,12 @@ public sealed class BoundDnsResolver
         AddCandidate(fallbackDns);
         AddCandidate("1.1.1.1");
         AddCandidate("8.8.8.8");
+
+        string cacheKey = BuildCacheKey(localBindIp, interfaceIndex, candidates, trimmedHost);
+        if (_cache.TryGetValue(cacheKey, out CacheEntry? cached) && cached.ExpiresAtUtc > DateTimeOffset.UtcNow)
+        {
+            return new DnsResolutionResult(cached.Address, cached.DnsServerUsed, true);
+        }
 
         Exception? lastError = null;
         foreach (IPAddress dnsIp in candidates)
@@ -145,20 +145,46 @@ public sealed class BoundDnsResolver
         await socket.SendToAsync(query, SocketFlags.None, remoteEp, timeoutCts.Token).ConfigureAwait(false);
 
         byte[] buffer = new byte[1024];
-        SocketReceiveFromResult result = await socket.ReceiveFromAsync(
-            buffer,
-            SocketFlags.None,
-            new IPEndPoint(IPAddress.Any, 0),
-            timeoutCts.Token).ConfigureAwait(false);
-
-        if (TryParseFirstIPv4Answer(buffer.AsSpan(0, result.ReceivedBytes), txId, out IPAddress? resolved, out int ttl) &&
-            resolved is not null)
+        while (!timeoutCts.IsCancellationRequested)
         {
-            return (resolved, ttl);
+            SocketReceiveFromResult result = await socket.ReceiveFromAsync(
+                buffer,
+                SocketFlags.None,
+                new IPEndPoint(IPAddress.Any, 0),
+                timeoutCts.Token).ConfigureAwait(false);
+
+            // Abaikan paket spoof dari endpoint selain server DNS tujuan:53
+            if (!IsExpectedDnsSender(result.RemoteEndPoint, dnsServerIp, 53))
+            {
+                continue;
+            }
+
+            if (result.ReceivedBytes < 2 || ReadUInt16BE(buffer, 0) != txId)
+            {
+                continue;
+            }
+
+            if (TryParseFirstIPv4Answer(buffer.AsSpan(0, result.ReceivedBytes), txId, out IPAddress? resolved, out int ttl) &&
+                resolved is not null)
+            {
+                return (resolved, ttl);
+            }
+
+            throw new InvalidOperationException($"DNS server {dnsServerIp} returned no IPv4 A record for '{host}'.");
         }
 
-        throw new InvalidOperationException($"DNS server {dnsServerIp} returned no IPv4 A record for '{host}'.");
+        throw new TimeoutException($"DNS server {dnsServerIp} timed out resolving '{host}'.");
     }
+
+    internal static string BuildCacheKey(
+        IPAddress localBindIp,
+        int interfaceIndex,
+        IEnumerable<IPAddress> dnsCandidates,
+        string trimmedHost) =>
+        $"{localBindIp}|{interfaceIndex}|{string.Join(",", dnsCandidates)}|{trimmedHost}";
+
+    internal static bool IsExpectedDnsSender(EndPoint? actual, IPAddress expectedDnsIp, int expectedPort = 53) =>
+        actual is IPEndPoint ep && ep.Address.Equals(expectedDnsIp) && ep.Port == expectedPort;
 
     /// <summary>
     /// Menyusun paket query DNS standar RFC 1035 untuk record tipe A (IPv4).

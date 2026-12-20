@@ -30,6 +30,7 @@ public sealed record LocalProxyOptions
 /// </summary>
 public sealed class LocalProxyServer : IAsyncDisposable
 {
+    public const string PacPath = "/splitconnect.pac";
     private const int RelayBufferSize = 32 * 1024;
     private const int MaxHttpHeaderBytes = 64 * 1024;
 
@@ -406,6 +407,12 @@ public sealed class LocalProxyServer : IAsyncDisposable
         string target = requestParts[1];
         string version = requestParts[2];
 
+        if (IsPacRequest(method, target))
+        {
+            await ServePacFileAsync(clientStream, method, ct).ConfigureAwait(false);
+            return;
+        }
+
         if (string.Equals(method, "CONNECT", StringComparison.OrdinalIgnoreCase))
         {
             if (!TryParseHostPort(target, 443, out string host, out int port))
@@ -555,11 +562,19 @@ public sealed class LocalProxyServer : IAsyncDisposable
     private async Task RelayBidirectionalAsync(Stream clientStream, Stream remoteStream, CancellationToken ct)
     {
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        Task c2r = PumpAsync(clientStream, remoteStream, isUpload: true, linkedCts.Token);
-        Task r2c = PumpAsync(remoteStream, clientStream, isUpload: false, linkedCts.Token);
+        Task<bool> c2r = PumpAsync(clientStream, remoteStream, isUpload: true, linkedCts.Token);
+        Task<bool> r2c = PumpAsync(remoteStream, clientStream, isUpload: false, linkedCts.Token);
 
-        await Task.WhenAny(c2r, r2c).ConfigureAwait(false);
-        linkedCts.Cancel();
+        Task<bool> first = await Task.WhenAny(c2r, r2c).ConfigureAwait(false);
+        if (first.IsCompletedSuccessfully && first.Result)
+        {
+            // Beri waktu sisi lawan menyelesaikan sisa data saat terjadi TCP half-close (FIN satu arah)
+            linkedCts.CancelAfter(TimeSpan.FromSeconds(5));
+        }
+        else
+        {
+            linkedCts.Cancel();
+        }
 
         try
         {
@@ -571,9 +586,10 @@ public sealed class LocalProxyServer : IAsyncDisposable
         }
     }
 
-    private async Task PumpAsync(Stream source, Stream destination, bool isUpload, CancellationToken ct)
+    private async Task<bool> PumpAsync(Stream source, Stream destination, bool isUpload, CancellationToken ct)
     {
         byte[] buffer = ArrayPool<byte>.Shared.Rent(RelayBufferSize);
+        bool cleanEof = false;
         try
         {
             while (!ct.IsCancellationRequested)
@@ -581,6 +597,8 @@ public sealed class LocalProxyServer : IAsyncDisposable
                 int bytesRead = await source.ReadAsync(buffer, ct).ConfigureAwait(false);
                 if (bytesRead <= 0)
                 {
+                    cleanEof = true;
+                    TryShutdownSend(destination);
                     break;
                 }
 
@@ -611,6 +629,78 @@ public sealed class LocalProxyServer : IAsyncDisposable
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+
+        return cleanEof;
+    }
+
+    private static void TryShutdownSend(Stream destination)
+    {
+        if (destination is NetworkStream ns)
+        {
+            try
+            {
+                ns.Socket.Shutdown(SocketShutdown.Send);
+            }
+            catch
+            {
+                // Abaikan jika soket sudah ditutup
+            }
+        }
+    }
+
+    public static string BuildPacScript(int port) =>
+        "function FindProxyForURL(url, host) {\n" +
+        "  if (isPlainHostName(host) || host === \"127.0.0.1\" || host === \"localhost\" || host === \"::1\" || host === \"[::1]\") {\n" +
+        "    return \"DIRECT\";\n" +
+        "  }\n" +
+        $"  return \"SOCKS5 127.0.0.1:{port}\";\n" +
+        "}\n";
+
+    private static bool IsPacRequest(string method, string target)
+    {
+        if (!string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.Equals(target, PacPath, StringComparison.OrdinalIgnoreCase) ||
+            target.StartsWith(PacPath + "?", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (Uri.TryCreate(target, UriKind.Absolute, out Uri? uri) &&
+            (string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)) &&
+            string.Equals(uri.AbsolutePath, PacPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task ServePacFileAsync(NetworkStream clientStream, string method, CancellationToken ct)
+    {
+        int pacPort = ActualPort > 0 ? ActualPort : _options.LocalPort;
+        byte[] body = Encoding.ASCII.GetBytes(BuildPacScript(pacPort));
+        string header =
+            "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/x-ns-proxy-autoconfig\r\n" +
+            "Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n" +
+            "Pragma: no-cache\r\n" +
+            $"Content-Length: {body.Length}\r\n" +
+            "Connection: close\r\n\r\n";
+
+        byte[] headerBytes = Encoding.ASCII.GetBytes(header);
+        await clientStream.WriteAsync(headerBytes, ct).ConfigureAwait(false);
+        if (string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
+        {
+            await clientStream.WriteAsync(body, ct).ConfigureAwait(false);
+        }
+
+        EmitLog(LogLevelKind.Info, "PAC", $"Served {PacPath} -> SOCKS5 127.0.0.1:{pacPort}");
     }
 
     private static async Task<bool> ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)
@@ -693,21 +783,81 @@ public sealed class LocalProxyServer : IAsyncDisposable
         }
 
         string trimmed = input.Trim();
-        int lastColon = trimmed.LastIndexOf(':');
-        if (lastColon > 0 && lastColon < trimmed.Length - 1 && !trimmed.EndsWith(']'))
+        if (trimmed.Any(char.IsWhiteSpace))
         {
-            if (int.TryParse(trimmed[(lastColon + 1)..], out int parsedPort) &&
-                parsedPort is >= 1 and <= 65535)
-            {
-                host = trimmed[..lastColon].Trim('[', ']');
-                port = parsedPort;
-                return !string.IsNullOrWhiteSpace(host);
-            }
+            return false;
         }
 
-        host = trimmed.Trim('[', ']');
-        port = defaultPort;
-        return !string.IsNullOrWhiteSpace(host);
+        // Alamat IPv6 dengan kurung siku: [::1] atau [::1]:8443
+        if (trimmed.StartsWith('['))
+        {
+            int closeIdx = trimmed.IndexOf(']');
+            if (closeIdx < 2)
+            {
+                return false;
+            }
+
+            string inner = trimmed[1..closeIdx];
+            string rest = trimmed[(closeIdx + 1)..];
+            if (string.IsNullOrWhiteSpace(inner))
+            {
+                return false;
+            }
+
+            if (rest.Length == 0)
+            {
+                host = inner;
+                port = defaultPort;
+                return true;
+            }
+
+            if (rest[0] == ':' &&
+                int.TryParse(rest[1..], out int v6Port) &&
+                v6Port is >= 1 and <= 65535)
+            {
+                host = inner;
+                port = v6Port;
+                return true;
+            }
+
+            return false;
+        }
+
+        int colonCount = trimmed.Count(c => c == ':');
+        if (colonCount == 0)
+        {
+            host = trimmed;
+            port = defaultPort;
+            return true;
+        }
+
+        if (colonCount == 1)
+        {
+            int colonIdx = trimmed.IndexOf(':');
+            string hostPart = trimmed[..colonIdx];
+            string portPart = trimmed[(colonIdx + 1)..];
+
+            if (string.IsNullOrWhiteSpace(hostPart) ||
+                !int.TryParse(portPart, out int parsedPort) ||
+                parsedPort is < 1 or > 65535)
+            {
+                return false;
+            }
+
+            host = hostPart;
+            port = parsedPort;
+            return true;
+        }
+
+        // IPv6 literal tanpa kurung siku dan tanpa port
+        if (IPAddress.TryParse(trimmed, out _))
+        {
+            host = trimmed;
+            port = defaultPort;
+            return true;
+        }
+
+        return false;
     }
 
     private void EmitLog(LogLevelKind level, string protocol, string message, string targetHost = "")

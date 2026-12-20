@@ -8,6 +8,7 @@ using SplitConnect.Core.Models;
 using SplitConnect.Core.Networking;
 using SplitConnect.Core.Storage;
 using SplitConnect.Core.Updates;
+using SplitConnect.Core.Vpn;
 
 namespace SplitConnect.App.ViewModels;
 
@@ -22,6 +23,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public NetworkAdapterService AdapterService { get; }
     public ProxyManagerService ProxyManager { get; }
     public AppLauncherService Launcher { get; }
+    public OpenVpnService VpnService { get; }
     public GitHubUpdateService UpdateService { get; }
     private readonly FileLogSink _fileLogSink;
     private readonly DispatcherTimer _telemetryTimer;
@@ -41,6 +43,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<AdapterItemViewModel> SecondaryAdapters { get; } = [];
     public ObservableCollection<NetworkAdapterInfo> QuickAdapters { get; } = [];
     public ObservableCollection<RuleItemViewModel> FilteredRules { get; } = [];
+    public ObservableCollection<VpnProfileItemViewModel> VpnProfiles { get; } = [];
     public ObservableCollection<LogLineViewModel> LiveLogs { get; } = [];
     public ObservableCollection<ToastMessage> Toasts { get; } = [];
 
@@ -51,12 +54,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _showInactiveAdapters;
     [ObservableProperty] private bool _isSidebarVisible = true;
     [ObservableProperty] private bool _isLogPanelExpanded = true;
+    [ObservableProperty] private bool _isVpnPanelExpanded;
     [ObservableProperty] private string _activeSummaryText = "0 active routes";
     [ObservableProperty] private string _totalTrafficText = "TX 0 B  |  RX 0 B";
     [ObservableProperty] private string _splitOverviewText = "0 apps routed to additional adapters";
     [ObservableProperty] private int _offlineRulesCount;
     [ObservableProperty] private bool _hasUpdateBadge;
+    [ObservableProperty] private bool _isUpdatingDefaultNetwork;
+    [ObservableProperty] private string _openVpnBinaryStatusText = "Not found";
+    [ObservableProperty] private string _openVpnBinaryColorHex = "#e3b341";
+    [ObservableProperty] private bool _needsOpenVpnDriverOrBinary;
+    [ObservableProperty] private string _openVpnSetupButtonText = "Setup OpenVPN";
+    [ObservableProperty] private bool _isInstallingOpenVpn;
+    [ObservableProperty] private double _openVpnInstallPercent;
+    [ObservableProperty] private string _openVpnInstallStatusText = string.Empty;
     [ObservableProperty] private UpdateCheckResult? _latestUpdate;
+
+    public bool HasVpnProfiles => VpnProfiles.Count > 0;
+    public bool HasNoVpnProfiles => VpnProfiles.Count == 0;
 
     public bool HasSelectedAdapter => SelectedAdapter is not null;
     public bool HasNoAdapters => SelectedAdapter is null;
@@ -117,6 +132,40 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     public string LogToggleIcon => IsLogPanelExpanded ? "arrow-down-01" : "arrow-up-01";
+    public string VpnToggleIcon => IsVpnPanelExpanded ? "arrow-down-01" : "arrow-up-01";
+
+    public string VpnCompactStatusText
+    {
+        get
+        {
+            int connectedCount = VpnProfiles.Count(p => p.State == OpenVpnConnectionState.Connected);
+            if (connectedCount > 0)
+            {
+                return $"{connectedCount} on";
+            }
+            if (NeedsOpenVpnDriverOrBinary)
+            {
+                return "Setup";
+            }
+            if (VpnProfiles.Count > 0)
+            {
+                return $"{VpnProfiles.Count}";
+            }
+            return "Ready";
+        }
+    }
+
+    public string VpnCompactStatusColorHex
+    {
+        get
+        {
+            if (VpnProfiles.Any(p => p.State == OpenVpnConnectionState.Connected))
+            {
+                return "#3fb950";
+            }
+            return NeedsOpenVpnDriverOrBinary ? "#e3b341" : "#8b949e";
+        }
+    }
 
     public MainWindowViewModel(PortablePaths paths)
     {
@@ -124,22 +173,29 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Paths.EnsureDirectoriesExist();
 
         AppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
+        _fileLogSink = new FileLogSink(Paths);
         Storage = new JsonStorageService(Paths);
+        Storage.StorageWarning += OnStorageWarning;
         Settings = Storage.LoadSettings();
         IsSidebarVisible = !Settings.SidebarCollapsed;
         IsLogPanelExpanded = Settings.LogPanelExpanded;
+        IsVpnPanelExpanded = Settings.VpnPanelExpanded;
 
-        _fileLogSink = new FileLogSink(Paths);
         AdapterService = new NetworkAdapterService();
         ProxyManager = new ProxyManagerService(AdapterService);
         Launcher = new AppLauncherService(Paths);
+        VpnService = new OpenVpnService(Paths);
         UpdateService = new GitHubUpdateService(Paths);
 
         ProxyManager.LogEmitted += OnCoreLogEmitted;
         ProxyManager.RuleRunningStateChanged += OnRuleRunningStateChanged;
+        VpnService.LogEmitted += OnCoreLogEmitted;
+        VpnService.StatusChanged += OnVpnStatusChanged;
 
         RefreshAdaptersInternal(showToast: false);
         LoadRulesFromStorage();
+        LoadVpnProfilesFromStorage();
+        RefreshOpenVpnBinaryStatus();
 
         _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _telemetryTimer.Tick += (_, _) => RefreshTelemetry();
@@ -181,7 +237,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _telemetryTimer.Stop();
         Settings.SidebarCollapsed = !IsSidebarVisible;
         Settings.LogPanelExpanded = IsLogPanelExpanded;
+        Settings.VpnPanelExpanded = IsVpnPanelExpanded;
         Storage.SaveSettings(Settings);
+        await VpnService.DisconnectAllAsync();
+        foreach (RuleItemViewModel ruleVm in _allRules)
+        {
+            CleanupRuleIntegrationIfNeeded(ruleVm.Model);
+        }
         await ProxyManager.StopAllAsync();
     }
 
@@ -213,6 +275,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnShowInactiveAdaptersChanged(bool value) => RefreshAdaptersInternal(showToast: false);
     partial void OnIsLogPanelExpandedChanged(bool value) => OnPropertyChanged(nameof(LogToggleIcon));
+    partial void OnIsVpnPanelExpandedChanged(bool value) => OnPropertyChanged(nameof(VpnToggleIcon));
     partial void OnOfflineRulesCountChanged(int value)
     {
         OnPropertyChanged(nameof(HasOfflineRules));
@@ -256,6 +319,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void ToggleLogPanel() => IsLogPanelExpanded = !IsLogPanelExpanded;
 
     [RelayCommand]
+    public void ToggleVpnPanel() => IsVpnPanelExpanded = !IsVpnPanelExpanded;
+
+    [RelayCommand]
     public void ClearLogs()
     {
         LiveLogs.Clear();
@@ -286,6 +352,71 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void RefreshAdapters()
     {
         RefreshAdaptersInternal(showToast: true);
+    }
+
+    [RelayCommand]
+    public async Task SetAdapterAsDefaultAsync(AdapterItemViewModel? adapterVm)
+    {
+        if (adapterVm is null || !adapterVm.CanSetAsDefault || IsUpdatingDefaultNetwork)
+        {
+            return;
+        }
+
+        IsUpdatingDefaultNetwork = true;
+        adapterVm.IsSwitchingDefault = true;
+        try
+        {
+            string targetId = adapterVm.Id;
+            string targetName = adapterVm.Name;
+            var (success, message) = await AdapterService.SetDefaultAdapterAsync(adapterVm.Model, _allAdapters);
+            AppendLocalLog(success ? LogLevelKind.Success : LogLevelKind.Warning, "NET", targetName, message);
+
+            if (success)
+            {
+                RefreshAdaptersInternal(showToast: false);
+                SelectedAdapter = FindAdapterVm(targetId, targetName) ?? SelectedAdapter;
+                ShowToast(message, LogLevelKind.Success);
+            }
+            else
+            {
+                ShowToast(message, LogLevelKind.Warning);
+            }
+        }
+        finally
+        {
+            adapterVm.IsSwitchingDefault = false;
+            IsUpdatingDefaultNetwork = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ResetAutoMetricsAsync()
+    {
+        if (IsUpdatingDefaultNetwork)
+        {
+            return;
+        }
+
+        IsUpdatingDefaultNetwork = true;
+        try
+        {
+            var (success, message) = await AdapterService.ResetAutomaticMetricsAsync(_allAdapters);
+            AppendLocalLog(success ? LogLevelKind.Success : LogLevelKind.Warning, "NET", "SYSTEM", message);
+
+            if (success)
+            {
+                RefreshAdaptersInternal(showToast: false);
+                ShowToast(message, LogLevelKind.Success);
+            }
+            else
+            {
+                ShowToast(message, LogLevelKind.Warning);
+            }
+        }
+        finally
+        {
+            IsUpdatingDefaultNetwork = false;
+        }
     }
 
     private void RefreshAdaptersInternal(bool showToast)
@@ -386,8 +517,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Storage.SaveRules(_allRules.Select(r => r.Model).ToList());
     }
 
-    public void AddOrUpdateRule(AppRouteRule edited, bool isNew)
+    public async Task AddOrUpdateRuleAsync(AppRouteRule edited, bool isNew)
     {
+        RuleItemViewModel? restartTarget = null;
+        AppRouteRule? previousSnapshot = null;
+        bool wasRunning = false;
+        bool isMainFirefox = false;
+        bool runtimeChanged = false;
+
         _syncQuickAdaptersDepth++;
         try
         {
@@ -405,17 +542,36 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 RuleItemViewModel? existing = _allRules.FirstOrDefault(r => r.Id == edited.Id);
                 if (existing is not null)
                 {
-                    bool wasRunning = existing.IsRunning;
+                    wasRunning = existing.IsRunning;
+                    previousSnapshot = existing.Model.Clone();
                     CopyRuleProperties(edited, existing.Model);
                     existing.NotifyModelChanged();
+
+                    bool wasMainFirefox = previousSnapshot.LaunchMode == AppLaunchMode.FirefoxBrowser && !previousSnapshot.UseIsolatedProfile;
+                    isMainFirefox = existing.Model.LaunchMode == AppLaunchMode.FirefoxBrowser && !existing.Model.UseIsolatedProfile;
+                    bool exeChanged = !string.Equals(previousSnapshot.ExecutablePath, existing.Model.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+
+                    if (wasMainFirefox && (!isMainFirefox || exeChanged))
+                    {
+                        CleanupRuleIntegrationIfNeeded(previousSnapshot);
+                    }
+
+                    runtimeChanged =
+                        previousSnapshot.LocalPort != existing.Model.LocalPort ||
+                        !string.Equals(previousSnapshot.AdapterId, existing.Model.AdapterId, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(previousSnapshot.AdapterName, existing.Model.AdapterName, StringComparison.OrdinalIgnoreCase) ||
+                        previousSnapshot.UseBoundDns != existing.Model.UseBoundDns ||
+                        !string.Equals(previousSnapshot.CustomDnsServer, existing.Model.CustomDnsServer, StringComparison.OrdinalIgnoreCase) ||
+                        previousSnapshot.LaunchMode != existing.Model.LaunchMode ||
+                        previousSnapshot.UseIsolatedProfile != existing.Model.UseIsolatedProfile ||
+                        exeChanged ||
+                        !string.Equals(previousSnapshot.ProfileFolderName, existing.Model.ProfileFolderName, StringComparison.OrdinalIgnoreCase);
+
+                    restartTarget = existing;
+
                     NetworkAdapterInfo? resolved = AdapterService.ResolveAdapter(existing.Model.AdapterId, existing.Model.AdapterName, _allAdapters);
                     existing.UpdateAdapterStatus(resolved);
                     AppendLocalLog(LogLevelKind.Info, "RULE", edited.Name, $"Updated route rule (port {edited.LocalPort}, adapter {edited.AdapterName})");
-                    ShowToast(
-                        wasRunning
-                            ? $"Rule '{edited.Name}' updated. Restart proxy to apply port/adapter changes."
-                            : $"Rule '{edited.Name}' updated.",
-                        LogLevelKind.Success);
                 }
             }
 
@@ -435,6 +591,80 @@ public sealed partial class MainWindowViewModel : ObservableObject
         finally
         {
             _syncQuickAdaptersDepth--;
+        }
+
+        if (isNew || restartTarget is null)
+        {
+            return;
+        }
+
+        if (wasRunning && runtimeChanged && previousSnapshot is not null)
+        {
+            bool needsAppRestart =
+                previousSnapshot.LocalPort != restartTarget.Model.LocalPort ||
+                previousSnapshot.UseIsolatedProfile != restartTarget.Model.UseIsolatedProfile ||
+                previousSnapshot.LaunchMode != restartTarget.Model.LaunchMode;
+
+            bool wasAppRunning = needsAppRestart &&
+                restartTarget.CanLaunchApp &&
+                await Task.Run(() => Launcher.IsRuleAppRunning(previousSnapshot));
+
+            if (wasAppRunning)
+            {
+                AppendLocalLog(
+                    LogLevelKind.Info,
+                    "RULE",
+                    restartTarget.Name,
+                    "Rule endpoint/profile changed: closing running app before restarting proxy...");
+                await Launcher.StopRuleAppAsync(previousSnapshot);
+            }
+
+            await ProxyManager.StopRuleAsync(restartTarget.Id);
+            restartTarget.UpdateRuntimeSnapshot(null);
+
+            var (started, startMsg) = await ProxyManager.StartRuleAsync(restartTarget.Model, Settings, _allAdapters);
+            if (!started)
+            {
+                AppendLocalLog(LogLevelKind.Error, "RULE", restartTarget.Name, $"Proxy restart failed: {startMsg}");
+                ShowToast($"Rule '{restartTarget.Name}' updated, but proxy restart failed: {startMsg}", LogLevelKind.Error);
+                RefreshTelemetry();
+                return;
+            }
+
+            restartTarget.UpdateRuntimeSnapshot(ProxyManager.GetSnapshot(restartTarget.Id));
+
+            if (isMainFirefox)
+            {
+                var (applied, _, applyMsg) = Launcher.ApplyMainProfileRouting(restartTarget.Model);
+                AppendLocalLog(applied ? LogLevelKind.Success : LogLevelKind.Warning, "PROFILE", restartTarget.Name, applyMsg);
+            }
+
+            if (wasAppRunning)
+            {
+                var (launched, _, launchMsg) = Launcher.LaunchRule(restartTarget.Model);
+                AppendLocalLog(launched ? LogLevelKind.Success : LogLevelKind.Error, "RULE", restartTarget.Name, launchMsg);
+                ShowToast(
+                    launched
+                        ? $"Rule '{restartTarget.Name}' updated — proxy & app restarted."
+                        : $"Rule '{restartTarget.Name}' updated & proxy restarted, but app relaunch failed: {launchMsg}",
+                    launched ? LogLevelKind.Success : LogLevelKind.Error);
+            }
+            else
+            {
+                ShowToast($"Rule '{restartTarget.Name}' updated — proxy restarted.", LogLevelKind.Success);
+            }
+
+            RefreshTelemetry();
+        }
+        else if (wasRunning && isMainFirefox)
+        {
+            var (applied, _, applyMsg) = Launcher.ApplyMainProfileRouting(restartTarget.Model);
+            AppendLocalLog(applied ? LogLevelKind.Success : LogLevelKind.Warning, "PROFILE", restartTarget.Name, applyMsg);
+            ShowToast($"Rule '{restartTarget.Name}' updated.", LogLevelKind.Success);
+        }
+        else
+        {
+            ShowToast($"Rule '{restartTarget.Name}' updated.", LogLevelKind.Success);
         }
     }
 
@@ -466,7 +696,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             try
             {
                 ruleVm.UpdateAdapterStatus(newAdapter);
-                ruleVm.PublicIpBadge = string.Empty;
+                ruleVm.ClearConnectivityTestResult();
             }
             finally
             {
@@ -579,6 +809,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             await ProxyManager.StopRuleAsync(ruleVm.Id);
         }
+        CleanupRuleIntegrationIfNeeded(ruleVm.Model);
         _allRules.Remove(ruleVm);
         SaveAllRules();
         UpdateAdapterRuleCounts();
@@ -599,8 +830,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (ruleVm.IsRunning)
         {
             await ProxyManager.StopRuleAsync(ruleVm.Id);
+            CleanupRuleIntegrationIfNeeded(ruleVm.Model);
             ruleVm.UpdateRuntimeSnapshot(null);
-            ShowToast($"Stopped proxy for '{ruleVm.Name}'.", LogLevelKind.Info);
+
+            if (ruleVm.LaunchMode == AppLaunchMode.FirefoxBrowser &&
+                !ruleVm.UseIsolatedProfile &&
+                await Task.Run(() => Launcher.IsRuleAppRunning(ruleVm.Model)))
+            {
+                ShowToast($"Stopped proxy for '{ruleVm.Name}'. Restart Firefox if still open to restore direct connection.", LogLevelKind.Info);
+            }
+            else
+            {
+                ShowToast($"Stopped proxy for '{ruleVm.Name}'.", LogLevelKind.Info);
+            }
         }
         else
         {
@@ -616,6 +858,28 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (success)
         {
             ruleVm.UpdateRuntimeSnapshot(ProxyManager.GetSnapshot(ruleVm.Id));
+
+            if (ruleVm.LaunchMode == AppLaunchMode.FirefoxBrowser && !ruleVm.UseIsolatedProfile)
+            {
+                var (applied, _, applyMsg) = Launcher.ApplyMainProfileRouting(ruleVm.Model);
+                if (!applied)
+                {
+                    AppendLocalLog(LogLevelKind.Warning, "PROFILE", ruleVm.Name, applyMsg);
+                    ShowToast(applyMsg, LogLevelKind.Warning);
+                }
+                else
+                {
+                    AppendLocalLog(LogLevelKind.Success, "PROFILE", ruleVm.Name, applyMsg);
+                    bool isRunning = await Task.Run(() => Launcher.IsRuleAppRunning(ruleVm.Model));
+                    ShowToast(
+                        isRunning
+                            ? "Proxy active & Firefox Main Profile configured. Click 'Launch App' to restart Firefox and apply routing."
+                            : "Proxy started & Firefox Main Profile ready — open Firefox normally or click 'Launch App'.",
+                        LogLevelKind.Success);
+                }
+                return true;
+            }
+
             ShowToast(message, LogLevelKind.Success);
             return true;
         }
@@ -651,6 +915,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         foreach (RuleItemViewModel rule in targets)
         {
             await ProxyManager.StopRuleAsync(rule.Id);
+            CleanupRuleIntegrationIfNeeded(rule.Model);
             rule.UpdateRuntimeSnapshot(null);
         }
         RefreshTelemetry();
@@ -686,6 +951,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
         }
 
+        bool isAppRunning = await Task.Run(() => Launcher.IsRuleAppRunning(ruleVm.Model));
+        if (isAppRunning && ruleVm.LaunchMode == AppLaunchMode.FirefoxBrowser && !ruleVm.UseIsolatedProfile)
+        {
+            AppendLocalLog(LogLevelKind.Info, "LAUNCH", ruleVm.Name, "Restarting open Firefox (Main Profile) to apply SplitConnect routing...");
+            await Launcher.StopRuleAppAsync(ruleVm.Model);
+        }
+        else if (isAppRunning && ruleVm.LaunchMode == AppLaunchMode.FirefoxBrowser && ruleVm.UseIsolatedProfile)
+        {
+            ShowToast($"'{ruleVm.Name}' isolated Firefox window is already open.", LogLevelKind.Info);
+            return;
+        }
+
         var (success, _, message) = Launcher.LaunchRule(ruleVm.Model);
         AppendLocalLog(success ? LogLevelKind.Success : LogLevelKind.Error, "LAUNCH", ruleVm.Name, message);
         ShowToast(message, success ? LogLevelKind.Success : LogLevelKind.Error);
@@ -715,14 +992,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 Settings.DefaultFallbackDns,
                 ruleVm.Model.UseBoundDns);
 
+            ruleVm.ApplyConnectivityTestResult(res);
             if (res.Success)
             {
-                ruleVm.PublicIpBadge = $"{res.PublicIp} ({res.LatencyMs} ms)";
-                ShowToast($"'{ruleVm.Name}' verified via {adapter.Name} -> IP {res.PublicIp} ({res.LatencyMs} ms)", LogLevelKind.Success);
+                string loc = string.IsNullOrWhiteSpace(res.LocationSummary) ? string.Empty : $" · {res.LocationSummary}";
+                ShowToast($"'{ruleVm.Name}' verified via {adapter.Name} -> {res.PublicIp}{loc} ({res.LatencyMs} ms)", LogLevelKind.Success);
             }
             else
             {
-                ruleVm.PublicIpBadge = "Test Failed";
                 ShowToast($"Test failed for '{ruleVm.Name}': {res.ErrorMessage}", LogLevelKind.Error);
             }
         }
@@ -754,9 +1031,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
             if (res.Success)
             {
-                adapterVm.PublicIpInfo = $"Public IP: {res.PublicIp} ({res.LatencyMs} ms)";
+                string cc = string.IsNullOrWhiteSpace(res.CountryCode) ? string.Empty : $" · {res.CountryCode}";
+                adapterVm.PublicIpInfo = $"Public IP: {res.PublicIp}{cc} ({res.LatencyMs} ms)";
                 adapterVm.PublicIpColorHex = "#3fb950";
-                ShowToast($"{adapterVm.Name} -> Public IP {res.PublicIp} ({res.LatencyMs} ms)", LogLevelKind.Success);
+                ShowToast($"{adapterVm.Name} -> Public IP {res.PublicIp}{cc} ({res.LatencyMs} ms)", LogLevelKind.Success);
             }
             else
             {
@@ -793,6 +1071,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await ProxyManager.StopAllAsync();
         foreach (RuleItemViewModel rule in _allRules)
         {
+            CleanupRuleIntegrationIfNeeded(rule.Model);
             rule.UpdateRuntimeSnapshot(null);
         }
         RefreshTelemetry();
@@ -812,8 +1091,221 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         Settings = updated;
         Storage.SaveSettings(Settings);
+        RefreshOpenVpnBinaryStatus();
         SettingsApplied?.Invoke(Settings);
         ShowToast("Settings saved to portable data/settings.json.", LogLevelKind.Success);
+    }
+
+    public void RefreshOpenVpnBinaryStatus()
+    {
+        OpenVpnBinaryInfo info = VpnService.DetectOpenVpnBinary(Settings.CustomOpenVpnExecutablePath);
+        if (!info.IsAvailable)
+        {
+            OpenVpnBinaryStatusText = "Binary missing";
+            OpenVpnBinaryColorHex = "#e3b341";
+            NeedsOpenVpnDriverOrBinary = true;
+            OpenVpnSetupButtonText = "Download Portable + Driver";
+        }
+        else if (!info.HasAnyVirtualDriver)
+        {
+            OpenVpnBinaryStatusText = "Driver missing";
+            OpenVpnBinaryColorHex = "#e3b341";
+            NeedsOpenVpnDriverOrBinary = true;
+            OpenVpnSetupButtonText = "Install Virtual Driver";
+        }
+        else
+        {
+            OpenVpnBinaryStatusText = $"{info.SourceLabel} · {info.DriverSummary}";
+            OpenVpnBinaryColorHex = "#3fb950";
+            NeedsOpenVpnDriverOrBinary = false;
+        }
+        NotifyVpnCompactStatus();
+    }
+
+    private void NotifyVpnCompactStatus()
+    {
+        OnPropertyChanged(nameof(VpnCompactStatusText));
+        OnPropertyChanged(nameof(VpnCompactStatusColorHex));
+    }
+
+    [RelayCommand]
+    public async Task InstallOpenVpnPortableOrDriverAsync()
+    {
+        if (IsInstallingOpenVpn)
+        {
+            return;
+        }
+
+        OpenVpnBinaryInfo info = VpnService.DetectOpenVpnBinary(Settings.CustomOpenVpnExecutablePath);
+        if (info.IsFullyReady)
+        {
+            RefreshOpenVpnBinaryStatus();
+            return;
+        }
+
+        IsInstallingOpenVpn = true;
+        IsVpnPanelExpanded = true;
+        OpenVpnInstallPercent = 0;
+        OpenVpnInstallStatusText = info.IsAvailable
+            ? "Preparing virtual VPN driver installer..."
+            : "Preparing portable OpenVPN + driver download...";
+
+        var progress = new Progress<OpenVpnDownloadProgress>(p =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                OpenVpnInstallPercent = p.Percent;
+                OpenVpnInstallStatusText = p.StageMessage;
+            });
+        });
+
+        try
+        {
+            var downloader = new OpenVpnPortableDownloader(Paths);
+            var (success, message) = !info.IsAvailable
+                ? await downloader.DownloadAndSetupFullPortableAsync(installDriverIfMissing: true, progress)
+                : await downloader.InstallVirtualDriversAsync(progress);
+
+            AppendLocalLog(success ? LogLevelKind.Success : LogLevelKind.Warning, "OVPN", "SETUP", message);
+            ShowToast(message, success ? LogLevelKind.Success : LogLevelKind.Warning);
+            RefreshOpenVpnBinaryStatus();
+            if (success)
+            {
+                RefreshAdaptersInternal(showToast: false);
+            }
+        }
+        finally
+        {
+            IsInstallingOpenVpn = false;
+            OpenVpnInstallStatusText = string.Empty;
+        }
+    }
+
+    private void LoadVpnProfilesFromStorage()
+    {
+        VpnProfiles.Clear();
+        List<OpenVpnProfile> loaded = Storage.LoadVpnProfiles();
+        foreach (OpenVpnProfile profile in loaded)
+        {
+            VpnProfiles.Add(new VpnProfileItemViewModel(profile));
+        }
+        OnPropertyChanged(nameof(HasVpnProfiles));
+        OnPropertyChanged(nameof(HasNoVpnProfiles));
+        NotifyVpnCompactStatus();
+    }
+
+    private void SaveAllVpnProfiles()
+    {
+        Storage.SaveVpnProfiles(VpnProfiles.Select(p => p.Model).ToList());
+    }
+
+    public void AddOrUpdateVpnProfile(OpenVpnProfile edited, string? importedSourceOvpnPath, bool isNew)
+    {
+        if (!string.IsNullOrWhiteSpace(importedSourceOvpnPath) && File.Exists(importedSourceOvpnPath))
+        {
+            edited.OvpnFileName = VpnService.ImportOvpnFile(importedSourceOvpnPath, edited.Id);
+        }
+
+        if (isNew)
+        {
+            VpnProfiles.Add(new VpnProfileItemViewModel(edited));
+            IsVpnPanelExpanded = true;
+            AppendLocalLog(LogLevelKind.Success, "OVPN", edited.Name, $"Imported OpenVPN profile ({edited.OvpnFileName}).");
+            ShowToast($"OpenVPN profile '{edited.Name}' imported.", LogLevelKind.Success);
+        }
+        else
+        {
+            VpnProfileItemViewModel? existing = VpnProfiles.FirstOrDefault(p => p.Id == edited.Id);
+            if (existing is not null)
+            {
+                existing.Model.Name = edited.Name;
+                existing.Model.OvpnFileName = edited.OvpnFileName;
+                existing.Model.RemoteHost = edited.RemoteHost;
+                existing.Model.RemotePort = edited.RemotePort;
+                existing.Model.Protocol = edited.Protocol;
+                existing.Model.RequiresAuthUserPass = edited.RequiresAuthUserPass;
+                existing.Model.Username = edited.Username;
+                existing.Model.ProtectedPassword = edited.ProtectedPassword;
+                existing.Model.SplitOnlyMode = edited.SplitOnlyMode;
+                existing.Model.SplitRouteMetric = edited.SplitRouteMetric;
+                existing.Model.UseWintun = edited.UseWintun;
+                existing.Model.ExtraOpenVpnArgs = edited.ExtraOpenVpnArgs;
+                existing.Model.Notes = edited.Notes;
+                existing.NotifyModelChanged();
+                AppendLocalLog(LogLevelKind.Info, "OVPN", edited.Name, "Updated OpenVPN profile.");
+                ShowToast($"OpenVPN profile '{edited.Name}' updated.", LogLevelKind.Success);
+            }
+        }
+
+        SaveAllVpnProfiles();
+        OnPropertyChanged(nameof(HasVpnProfiles));
+        OnPropertyChanged(nameof(HasNoVpnProfiles));
+        NotifyVpnCompactStatus();
+    }
+
+    public async Task DeleteVpnProfileAsync(VpnProfileItemViewModel vm)
+    {
+        if (VpnService.IsConnectedOrConnecting(vm.Id))
+        {
+            await VpnService.DisconnectAsync(vm.Id);
+        }
+
+        VpnService.DeleteOvpnFiles(vm.Model);
+        VpnProfiles.Remove(vm);
+        SaveAllVpnProfiles();
+        OnPropertyChanged(nameof(HasVpnProfiles));
+        OnPropertyChanged(nameof(HasNoVpnProfiles));
+        NotifyVpnCompactStatus();
+        AppendLocalLog(LogLevelKind.Warning, "OVPN", vm.Name, "Deleted OpenVPN profile.");
+        ShowToast($"OpenVPN profile '{vm.Name}' deleted.", LogLevelKind.Warning);
+    }
+
+    [RelayCommand]
+    public async Task ToggleVpnConnectionAsync(VpnProfileItemViewModel? vm)
+    {
+        if (vm is null || vm.State == OpenVpnConnectionState.Disconnecting)
+        {
+            return;
+        }
+
+        if (VpnService.IsConnectedOrConnecting(vm.Id))
+        {
+            await VpnService.DisconnectAsync(vm.Id);
+            ShowToast($"Disconnected OpenVPN '{vm.Name}'.", LogLevelKind.Info);
+            return;
+        }
+
+        var (success, message) = await VpnService.ConnectAsync(vm.Model, Settings);
+        ShowToast(message, success ? LogLevelKind.Info : LogLevelKind.Warning);
+    }
+
+    private void OnVpnStatusChanged(OpenVpnRuntimeStatus status)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            VpnProfileItemViewModel? vm = VpnProfiles.FirstOrDefault(p => p.Id == status.ProfileId);
+            if (vm is not null)
+            {
+                vm.UpdateRuntimeStatus(status);
+            }
+            NotifyVpnCompactStatus();
+
+            if (status.State == OpenVpnConnectionState.Error && !string.IsNullOrWhiteSpace(status.LastError))
+            {
+                ShowToast($"OpenVPN error: {status.LastError}", LogLevelKind.Error);
+            }
+
+            if (status.State is OpenVpnConnectionState.Connected or OpenVpnConnectionState.Disconnected)
+            {
+                _ = RefreshAdaptersAfterDelayAsync();
+            }
+        });
+    }
+
+    private async Task RefreshAdaptersAfterDelayAsync()
+    {
+        await Task.Delay(700);
+        Dispatcher.UIThread.Post(() => RefreshAdaptersInternal(showToast: false));
     }
 
     public void ShowToast(string text, LogLevelKind level = LogLevelKind.Info)
@@ -1016,9 +1508,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TotalTrafficText = $"TX {RuleItemViewModel.FormatBytes(totalSent)}  |  RX {RuleItemViewModel.FormatBytes(totalRecv)}";
     }
 
+    private void OnStorageWarning(string message)
+    {
+        AppendLocalLog(LogLevelKind.Warning, "STORAGE", "SYSTEM", message);
+        ShowToast(message, LogLevelKind.Warning);
+    }
+
     private void OnCoreLogEmitted(TrafficLogEntry entry)
     {
-        if (Settings.WriteFileLogs)
+        if (Settings is null || Settings.WriteFileLogs)
         {
             _fileLogSink.Write(entry);
         }
@@ -1026,7 +1524,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Dispatcher.UIThread.Post(() =>
         {
             LiveLogs.Add(new LogLineViewModel(entry));
-            int limit = Math.Clamp(Settings.MaxLiveLogEntries, 100, 2000);
+            int limit = Math.Clamp(Settings?.MaxLiveLogEntries ?? 500, 100, 2000);
             while (LiveLogs.Count > limit)
             {
                 LiveLogs.RemoveAt(0);
@@ -1063,6 +1561,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 ShowToast($"New release v{result.LatestVersion} available. Open About to update.", LogLevelKind.Info);
             }
         });
+    }
+
+    private void CleanupRuleIntegrationIfNeeded(AppRouteRule rule)
+    {
+        if (rule.LaunchMode != AppLaunchMode.FirefoxBrowser || rule.UseIsolatedProfile)
+        {
+            return;
+        }
+
+        var (cleaned, profileDir) = Launcher.CleanupMainProfileRouting(rule);
+        if (cleaned && !string.IsNullOrWhiteSpace(profileDir))
+        {
+            AppendLocalLog(LogLevelKind.Info, "PROFILE", rule.Name, $"Cleaned SplitConnect PAC routing from Firefox Main Profile ({profileDir}).");
+        }
     }
 
     private static void CopyRuleProperties(AppRouteRule src, AppRouteRule dst)

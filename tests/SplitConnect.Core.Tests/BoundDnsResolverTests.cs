@@ -78,4 +78,24 @@ public sealed class BoundDnsResolverTests
         Assert.Equal("literal", result.DnsServerUsed);
         Assert.False(result.FromCache);
     }
+
+    [Fact]
+    public void BuildCacheKey_DiffersWhenDnsServersChange()
+    {
+        IPAddress bindIp = IPAddress.Parse("192.168.18.122");
+        string key1 = BoundDnsResolver.BuildCacheKey(bindIp, 2, [IPAddress.Parse("1.1.1.1"), IPAddress.Parse("8.8.8.8")], "example.com");
+        string key2 = BoundDnsResolver.BuildCacheKey(bindIp, 2, [IPAddress.Parse("9.9.9.9"), IPAddress.Parse("1.1.1.1")], "example.com");
+
+        Assert.NotEqual(key1, key2);
+    }
+
+    [Fact]
+    public void IsExpectedDnsSender_ValidatesServerIpAndPort53()
+    {
+        IPAddress expected = IPAddress.Parse("1.1.1.1");
+        Assert.True(BoundDnsResolver.IsExpectedDnsSender(new IPEndPoint(expected, 53), expected));
+        Assert.False(BoundDnsResolver.IsExpectedDnsSender(new IPEndPoint(IPAddress.Parse("8.8.8.8"), 53), expected));
+        Assert.False(BoundDnsResolver.IsExpectedDnsSender(new IPEndPoint(expected, 5353), expected));
+        Assert.False(BoundDnsResolver.IsExpectedDnsSender(null, expected));
+    }
 }

@@ -204,6 +204,8 @@ public sealed class LocalProxyServerTests
     [InlineData("example.com:8443", 443, "example.com", 8443)]
     [InlineData("example.com", 443, "example.com", 443)]
     [InlineData("192.168.1.1:8080", 80, "192.168.1.1", 8080)]
+    [InlineData("[::1]:443", 80, "::1", 443)]
+    [InlineData("[2001:db8::1]", 443, "2001:db8::1", 443)]
     public void TryParseHostPort_ParsesExpectedHostAndPort(
         string input, int defaultPort, string expectedHost, int expectedPort)
     {
@@ -211,5 +213,123 @@ public sealed class LocalProxyServerTests
         Assert.True(ok);
         Assert.Equal(expectedHost, host);
         Assert.Equal(expectedPort, port);
+    }
+
+    [Theory]
+    [InlineData("example.com:notaport")]
+    [InlineData("example.com:99999")]
+    [InlineData("example.com:")]
+    [InlineData("[::1]:bad")]
+    public void TryParseHostPort_RejectsMalformedPorts(string input)
+    {
+        bool ok = LocalProxyServer.TryParseHostPort(input, 443, out _, out _);
+        Assert.False(ok);
+    }
+
+    [Fact]
+    public async Task HttpGet_SplitConnectPac_ReturnsPacScriptWithoutCallingConnector()
+    {
+        var connector = new LoopbackMockConnector(echoPort: 1);
+
+        await using var proxy = new LocalProxyServer(new LocalProxyOptions
+        {
+            RuleId = "r-pac",
+            RuleName = "Firefox Main",
+            AdapterName = "Wi-Fi 2",
+            LocalBindIp = IPAddress.Loopback,
+            LocalPort = 0
+        }, connector);
+
+        proxy.Start();
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.ActualPort);
+        using NetworkStream stream = client.GetStream();
+
+        byte[] req = Encoding.ASCII.GetBytes(
+            $"GET /splitconnect.pac HTTP/1.1\r\nHost: 127.0.0.1:{proxy.ActualPort}\r\nConnection: close\r\n\r\n");
+        await stream.WriteAsync(req);
+
+        using var reader = new StreamReader(stream, Encoding.ASCII);
+        string response = await reader.ReadToEndAsync();
+
+        Assert.StartsWith("HTTP/1.1 200 OK", response);
+        Assert.Contains("Content-Type: application/x-ns-proxy-autoconfig", response);
+        Assert.Contains($"SOCKS5 127.0.0.1:{proxy.ActualPort}", response);
+        Assert.Null(connector.LastTargetHost);
+    }
+
+    [Fact]
+    public async Task Socks5_HalfClose_CompletesResponseAfterClientShutsDownSend()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int echoPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var serverCts = new CancellationTokenSource();
+
+        Task serverTask = Task.Run(async () =>
+        {
+            using TcpClient serverClient = await listener.AcceptTcpClientAsync(serverCts.Token);
+            using NetworkStream ns = serverClient.GetStream();
+            using var ms = new MemoryStream();
+            byte[] buf = new byte[1024];
+            int n;
+            while ((n = await ns.ReadAsync(buf, serverCts.Token)) > 0)
+            {
+                ms.Write(buf, 0, n);
+            }
+            // Simulasi delay sebelum mengirim balasan penuh setelah client FIN (half-close)
+            await Task.Delay(80, serverCts.Token);
+            byte[] reply = Encoding.UTF8.GetBytes("FULL-REPLY:" + Encoding.UTF8.GetString(ms.ToArray()));
+            await ns.WriteAsync(reply, serverCts.Token);
+        });
+
+        var connector = new LoopbackMockConnector(echoPort);
+        await using var proxy = new LocalProxyServer(new LocalProxyOptions
+        {
+            RuleId = "r-halfclose",
+            RuleName = "HalfClose",
+            AdapterName = "Wi-Fi 2",
+            LocalBindIp = IPAddress.Loopback,
+            LocalPort = 0
+        }, connector);
+
+        try
+        {
+            proxy.Start();
+
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, proxy.ActualPort);
+            using NetworkStream stream = client.GetStream();
+
+            await stream.WriteAsync(new byte[] { 0x05, 0x01, 0x00 });
+            byte[] authReply = new byte[2];
+            await stream.ReadExactlyAsync(authReply);
+
+            byte[] domain = Encoding.ASCII.GetBytes("example.org");
+            var req = new List<byte> { 0x05, 0x01, 0x00, 0x03, (byte)domain.Length };
+            req.AddRange(domain);
+            req.Add(0x00);
+            req.Add(0x50);
+            await stream.WriteAsync(req.ToArray());
+
+            byte[] connectReply = new byte[10];
+            await stream.ReadExactlyAsync(connectReply);
+            Assert.Equal(0x00, connectReply[1]);
+
+            byte[] payload = Encoding.UTF8.GetBytes("PING");
+            await stream.WriteAsync(payload);
+            client.Client.Shutdown(SocketShutdown.Send);
+
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            string fullReply = await reader.ReadToEndAsync();
+            Assert.Equal("FULL-REPLY:PING", fullReply);
+            await serverTask.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        finally
+        {
+            serverCts.Cancel();
+            listener.Stop();
+        }
     }
 }

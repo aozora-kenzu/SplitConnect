@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using SplitConnect.Core.Models;
 using SplitConnect.Core.Storage;
 
@@ -16,6 +17,7 @@ public sealed record AppLaunchSpec
     public required string Arguments { get; init; }
     public string? WorkingDirectory { get; init; }
     public string? IsolatedProfileDirectory { get; init; }
+    public string? MainProfileDirectory { get; init; }
     public IReadOnlyDictionary<string, string> EnvironmentVariables { get; init; } =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 }
@@ -56,6 +58,7 @@ public sealed class AppLauncherService
         string exePath = rule.ExecutablePath.Trim().Trim('"');
         string? workingDir = Path.GetDirectoryName(exePath);
         string? profileDir = null;
+        string? mainProfileDir = null;
         var envVars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var args = new List<string>();
 
@@ -89,24 +92,51 @@ public sealed class AppLauncherService
                 break;
 
             case AppLaunchMode.FirefoxBrowser:
-                // Firefox selalu membutuhkan folder profil agar user.js proxy terisolasi aman tanpa mengubah profil bawaan OS
-                if (string.IsNullOrWhiteSpace(profileDir))
+                if (rule.UseIsolatedProfile)
                 {
-                    string folder = SanitizeFolderName(
-                        string.IsNullOrWhiteSpace(rule.ProfileFolderName) ? rule.Name : rule.ProfileFolderName,
-                        rule.Id);
-                    profileDir = Path.Combine(_paths.ProfilesDirectory, folder);
-                }
+                    if (string.IsNullOrWhiteSpace(profileDir))
+                    {
+                        string folder = SanitizeFolderName(
+                            string.IsNullOrWhiteSpace(rule.ProfileFolderName) ? rule.Name : rule.ProfileFolderName,
+                            rule.Id);
+                        profileDir = Path.Combine(_paths.ProfilesDirectory, folder);
+                    }
 
-                if (writeProfileFiles)
+                    if (writeProfileFiles)
+                    {
+                        Directory.CreateDirectory(profileDir);
+                        string userJsPath = Path.Combine(profileDir, "user.js");
+                        File.WriteAllText(
+                            userJsPath,
+                            FirefoxProfileManager.BuildIsolatedUserJs(rule),
+                            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                    }
+
+                    args.Add("-no-remote");
+                    args.Add($"-profile \"{profileDir}\"");
+                }
+                else
                 {
-                    Directory.CreateDirectory(profileDir);
-                    string userJsPath = Path.Combine(profileDir, "user.js");
-                    File.WriteAllText(userJsPath, BuildFirefoxUserJs(rule), Encoding.UTF8);
-                }
+                    mainProfileDir = FirefoxProfileManager.ResolveMainProfileDirectory(exePath, rule.ProfileFolderName);
+                    if (string.IsNullOrWhiteSpace(mainProfileDir))
+                    {
+                        throw new InvalidOperationException(
+                            "Could not locate Firefox main profile directory. Open Firefox once first, paste the profile path, or enable Isolated Profile.");
+                    }
 
-                args.Add("-no-remote");
-                args.Add($"-profile \"{profileDir}\"");
+                    if (writeProfileFiles)
+                    {
+                        FirefoxProfileManager.ApplyManagedUserJs(
+                            mainProfileDir,
+                            FirefoxProfileManager.BuildMainProfileManagedBlock(rule));
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(rule.ProfileFolderName) &&
+                        Path.IsPathRooted(rule.ProfileFolderName.Trim().Trim('"')))
+                    {
+                        args.Add($"-profile \"{mainProfileDir}\"");
+                    }
+                }
                 break;
 
             case AppLaunchMode.CliEnvironment:
@@ -132,6 +162,7 @@ public sealed class AppLauncherService
             Arguments = string.Join(" ", args),
             WorkingDirectory = string.IsNullOrWhiteSpace(workingDir) ? null : workingDir,
             IsolatedProfileDirectory = profileDir,
+            MainProfileDirectory = mainProfileDir,
             EnvironmentVariables = envVars
         };
     }
@@ -190,11 +221,86 @@ public sealed class AppLauncherService
     }
 
     /// <summary>
+    /// Menyisipkan blok konfigurasi PAC crash-safe ke user.js profil utama Firefox.
+    /// </summary>
+    public (bool Applied, string? ProfileDir, string Message) ApplyMainProfileRouting(AppRouteRule rule)
+    {
+        if (rule.LaunchMode != AppLaunchMode.FirefoxBrowser || rule.UseIsolatedProfile)
+        {
+            return (false, null, "Rule is not configured for Firefox Main Profile mode.");
+        }
+
+        string? mainProfileDir = FirefoxProfileManager.ResolveMainProfileDirectory(rule.ExecutablePath, rule.ProfileFolderName);
+        if (string.IsNullOrWhiteSpace(mainProfileDir))
+        {
+            return (false, null, "Could not locate Firefox main profile directory. Open Firefox once first, paste the profile path, or enable Isolated Profile.");
+        }
+
+        try
+        {
+            FirefoxProfileManager.ApplyManagedUserJs(
+                mainProfileDir,
+                FirefoxProfileManager.BuildMainProfileManagedBlock(rule));
+            return (true, mainProfileDir, $"Applied crash-safe PAC routing to Firefox Main Profile ({mainProfileDir}).");
+        }
+        catch (Exception ex)
+        {
+            return (false, mainProfileDir, $"Failed to write Firefox user.js: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Menghapus blok konfigurasi SplitConnect dari user.js profil utama Firefox,
+    /// dan membersihkan prefs.js bila Firefox sedang tidak berjalan.
+    /// </summary>
+    public (bool Cleaned, string? ProfileDir) CleanupMainProfileRouting(AppRouteRule rule)
+    {
+        if (rule.LaunchMode != AppLaunchMode.FirefoxBrowser || rule.UseIsolatedProfile)
+        {
+            return (false, null);
+        }
+
+        string? mainProfileDir = FirefoxProfileManager.ResolveMainProfileDirectory(rule.ExecutablePath, rule.ProfileFolderName);
+        if (string.IsNullOrWhiteSpace(mainProfileDir))
+        {
+            return (false, null);
+        }
+
+        bool cleaned = false;
+        try
+        {
+            cleaned |= FirefoxProfileManager.RemoveManagedUserJs(mainProfileDir);
+        }
+        catch
+        {
+            // Abaikan jika file sedang terkunci
+        }
+
+        try
+        {
+            if (!IsRuleAppRunning(rule))
+            {
+                cleaned |= FirefoxProfileManager.CleanupPrefsJsIfManaged(mainProfileDir, rule.LocalPort);
+            }
+        }
+        catch
+        {
+            // Abaikan error pembersihan prefs.js
+        }
+
+        return (cleaned, mainProfileDir);
+    }
+
+    /// <summary>
     /// Menutup secara aman seluruh proses aplikasi yang sedang berjalan milik rule tertentu
     /// (graceful CloseMainWindow terlebih dahulu, lalu fallback Kill jika masih aktif).
     /// </summary>
     public async Task<int> StopRuleAppAsync(AppRouteRule rule, CancellationToken ct = default)
     {
+        bool isMainFirefox = rule.LaunchMode == AppLaunchMode.FirefoxBrowser && !rule.UseIsolatedProfile;
+        int gracefulMs = isMainFirefox ? 3500 : 2500;
+        int settleMs = isMainFirefox ? 350 : 250;
+
         List<Process> initial = FindRunningProcessesForRule(rule);
         if (initial.Count == 0)
         {
@@ -226,8 +332,8 @@ public sealed class AppLauncherService
             DisposeProcesses(initial);
         }
 
-        // 2. Tunggu hingga 2,5 detik agar proses keluar sendiri
-        DateTime gracefulDeadline = DateTime.UtcNow.AddMilliseconds(2500);
+        // 2. Tunggu agar proses keluar sendiri
+        DateTime gracefulDeadline = DateTime.UtcNow.AddMilliseconds(gracefulMs);
         while (DateTime.UtcNow < gracefulDeadline && !ct.IsCancellationRequested)
         {
             List<Process> remaining = FindRunningProcessesForRule(rule);
@@ -280,7 +386,7 @@ public sealed class AppLauncherService
         }
 
         ClearTrackedProcesses(rule.Id);
-        await Task.Delay(250, ct).ConfigureAwait(false);
+        await Task.Delay(settleMs, ct).ConfigureAwait(false);
         return stoppedPids.Count;
     }
 
@@ -448,7 +554,115 @@ public sealed class AppLauncherService
             }
         }
 
+        else if (rule.LaunchMode == AppLaunchMode.FirefoxBrowser &&
+                 !rule.UseIsolatedProfile &&
+                 !string.IsNullOrWhiteSpace(exeName))
+        {
+            string normalizedIsolatedRoot = Path.GetFullPath(_paths.ProfilesDirectory)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string? resolvedMainProfile = FirefoxProfileManager.ResolveMainProfileDirectory(
+                rule.ExecutablePath,
+                rule.ProfileFolderName);
+            string? normalizedMainProfile = string.IsNullOrWhiteSpace(resolvedMainProfile)
+                ? null
+                : Path.GetFullPath(resolvedMainProfile).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            Process[] candidates;
+            try
+            {
+                candidates = Process.GetProcessesByName(exeName);
+            }
+            catch
+            {
+                candidates = [];
+            }
+
+            foreach (Process proc in candidates)
+            {
+                if (found.ContainsKey(proc.Id))
+                {
+                    proc.Dispose();
+                    continue;
+                }
+
+                try
+                {
+                    if (proc.HasExited)
+                    {
+                        proc.Dispose();
+                        continue;
+                    }
+
+                    string? cmdLine = TryGetProcessCommandLine(proc.Id);
+                    if (string.IsNullOrWhiteSpace(cmdLine))
+                    {
+                        proc.Dispose();
+                        continue;
+                    }
+
+                    if (!IsMainFirefoxProcessCommandLine(cmdLine, normalizedIsolatedRoot, normalizedMainProfile))
+                    {
+                        proc.Dispose();
+                        continue;
+                    }
+
+                    found[proc.Id] = proc;
+                }
+                catch
+                {
+                    proc.Dispose();
+                }
+            }
+        }
+
         return found.Values.ToList();
+    }
+
+    internal static bool IsMainFirefoxProcessCommandLine(
+        string? cmdLine,
+        string normalizedIsolatedRoot,
+        string? normalizedMainProfile)
+    {
+        if (string.IsNullOrWhiteSpace(cmdLine))
+        {
+            return false;
+        }
+
+        // Lewati proses child, profil terisolasi SplitConnect, dan dialog manajemen profil
+        if (cmdLine.Contains("-contentproc", StringComparison.OrdinalIgnoreCase) ||
+            cmdLine.Contains(normalizedIsolatedRoot, StringComparison.OrdinalIgnoreCase) ||
+            cmdLine.Contains("-ProfileManager", StringComparison.OrdinalIgnoreCase) ||
+            cmdLine.Contains("-CreateProfile", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Jika dijalankan dengan --profile / -profile eksplisit, wajib cocok dengan profil utama
+        if (Regex.IsMatch(cmdLine, @"(?:^|\s)--?profile(?:\s+|=)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        {
+            return normalizedMainProfile is not null &&
+                   cmdLine.Contains(normalizedMainProfile, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Jika dijalankan dengan flag -P / -p, tolak kecuali secara eksplisit menargetkan default-release
+        Match pMatch = Regex.Match(
+            cmdLine,
+            @"(?:^|\s)-[pP](?:\s+|=)(?:""([^""]*)""|(\S+))",
+            RegexOptions.CultureInvariant);
+        if (pMatch.Success)
+        {
+            string profileName = pMatch.Groups[1].Success
+                ? pMatch.Groups[1].Value
+                : pMatch.Groups[2].Value;
+            return string.Equals(profileName, "default-release", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (Regex.IsMatch(cmdLine, @"(?:^|\s)-[pP](?:\s+|=|$)", RegexOptions.CultureInvariant))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private void RecordLaunchedProcess(string ruleId, Process proc)
@@ -509,21 +723,8 @@ public sealed class AppLauncherService
     /// <summary>
     /// Menghasilkan isi file user.js Firefox untuk mengarahkan seluruh trafik + DNS lewat SOCKS5 lokal.
     /// </summary>
-    public static string BuildFirefoxUserJs(AppRouteRule rule)
-    {
-        string remoteDns = rule.UseBoundDns ? "true" : "false";
-        var sb = new StringBuilder();
-        sb.AppendLine("// Auto-generated by SplitConnect — Portable Isolated Proxy Profile");
-        sb.AppendLine($"// Rule: {rule.Name} (Port {rule.LocalPort})");
-        sb.AppendLine("user_pref(\"network.proxy.type\", 1);");
-        sb.AppendLine("user_pref(\"network.proxy.socks\", \"127.0.0.1\");");
-        sb.AppendLine($"user_pref(\"network.proxy.socks_port\", {rule.LocalPort});");
-        sb.AppendLine("user_pref(\"network.proxy.socks_version\", 5);");
-        sb.AppendLine($"user_pref(\"network.proxy.socks_remote_dns\", {remoteDns});");
-        sb.AppendLine("user_pref(\"network.proxy.no_proxies_on\", \"localhost, 127.0.0.1\");");
-        sb.AppendLine("user_pref(\"network.trr.mode\", 5);"); // Matikan DoH internal agar tidak mem-bypass bound DNS
-        return sb.ToString();
-    }
+    public static string BuildFirefoxUserJs(AppRouteRule rule) =>
+        FirefoxProfileManager.BuildIsolatedUserJs(rule);
 
     public static string SanitizeFolderName(string rawName, string fallbackId)
     {

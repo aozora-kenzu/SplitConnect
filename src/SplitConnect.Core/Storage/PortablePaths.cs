@@ -12,6 +12,9 @@ public sealed class PortablePaths
     public string SettingsFilePath { get; }
     public string WindowStateFilePath { get; }
     public string ProfilesDirectory { get; }
+    public string VpnDirectory { get; }
+    public string VpnProfilesFilePath { get; }
+    public string OpenVpnToolsDirectory { get; }
     public string LogsDirectory { get; }
     public string UpdatesDirectory { get; }
 
@@ -24,6 +27,9 @@ public sealed class PortablePaths
         SettingsFilePath = Path.Combine(DataDirectory, "settings.json");
         WindowStateFilePath = Path.Combine(DataDirectory, "window-state.json");
         ProfilesDirectory = Path.Combine(DataDirectory, "profiles");
+        VpnDirectory = Path.Combine(DataDirectory, "vpn");
+        VpnProfilesFilePath = Path.Combine(DataDirectory, "vpn-profiles.json");
+        OpenVpnToolsDirectory = Path.Combine(DataDirectory, "tools", "openvpn");
         LogsDirectory = Path.Combine(DataDirectory, "logs");
         UpdatesDirectory = Path.Combine(DataDirectory, "updates");
     }
@@ -32,6 +38,8 @@ public sealed class PortablePaths
     {
         Directory.CreateDirectory(DataDirectory);
         Directory.CreateDirectory(ProfilesDirectory);
+        Directory.CreateDirectory(VpnDirectory);
+        Directory.CreateDirectory(OpenVpnToolsDirectory);
         Directory.CreateDirectory(LogsDirectory);
         Directory.CreateDirectory(UpdatesDirectory);
     }

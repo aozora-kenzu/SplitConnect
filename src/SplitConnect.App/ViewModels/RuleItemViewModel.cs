@@ -24,6 +24,9 @@ public sealed partial class RuleItemViewModel : ObservableObject
     public string HttpEndpoint => Model.HttpEndpoint;
     public string HostPort => Model.HostPort;
     public bool UseIsolatedProfile => Model.UseIsolatedProfile;
+    public bool ShowProfileBadge => LaunchMode is AppLaunchMode.ChromiumBrowser or AppLaunchMode.FirefoxBrowser;
+    public string ProfileModeLabel => UseIsolatedProfile ? "Isolated Profile" : "Main Profile";
+    public string ProfileBadgeColorHex => UseIsolatedProfile ? "#58a6ff" : "#bc8cff";
     public bool UseBoundDns => Model.UseBoundDns;
     public bool AutoStartProxy => Model.AutoStartProxy;
     public string Notes => Model.Notes;
@@ -54,6 +57,15 @@ public sealed partial class RuleItemViewModel : ObservableObject
     [ObservableProperty] private string _trafficSummary = "TX 0 B  |  RX 0 B";
     [ObservableProperty] private string _lastTargetHost = string.Empty;
     [ObservableProperty] private string _publicIpBadge = string.Empty;
+    [ObservableProperty] private string _publicIpAddress = string.Empty;
+    [ObservableProperty] private string _publicIpLocation = string.Empty;
+    [ObservableProperty] private string _publicIpIsp = string.Empty;
+    [ObservableProperty] private string _publicIpDns = string.Empty;
+    [ObservableProperty] private string _publicIpLatency = string.Empty;
+    [ObservableProperty] private string _publicIpTypeTag = string.Empty;
+    [ObservableProperty] private string _publicIpTypeColorHex = "#3fb950";
+    [ObservableProperty] private string _publicIpErrorText = string.Empty;
+    [ObservableProperty] private bool _isPublicIpError;
     [ObservableProperty] private bool _isTesting;
     [ObservableProperty] private bool _isSwitchingAdapter;
     [ObservableProperty] private NetworkAdapterInfo? _selectedQuickAdapter;
@@ -66,6 +78,15 @@ public sealed partial class RuleItemViewModel : ObservableObject
     public string StartStopIconHex => IsRunning ? "#f85149" : "#3fb950";
     public bool HasLastTarget => !string.IsNullOrWhiteSpace(LastTargetHost);
     public bool HasPublicIp => !string.IsNullOrWhiteSpace(PublicIpBadge);
+    public bool HasPublicIpResult => !string.IsNullOrWhiteSpace(PublicIpAddress) || IsPublicIpError;
+    public bool ShowPublicIpDetailPanel => IsTesting || HasPublicIpResult;
+    public bool HasPublicIpSuccess => !IsTesting && !IsPublicIpError && !string.IsNullOrWhiteSpace(PublicIpAddress);
+    public bool HasPublicIpLocation => !string.IsNullOrWhiteSpace(PublicIpLocation);
+    public bool HasPublicIpIsp => !string.IsNullOrWhiteSpace(PublicIpIsp);
+    public bool HasPublicIpDns => !string.IsNullOrWhiteSpace(PublicIpDns);
+    public bool HasPublicIpTypeTag => !string.IsNullOrWhiteSpace(PublicIpTypeTag);
+    public string PublicIpPanelBackgroundHex => IsTesting ? "#111b2a" : (IsPublicIpError ? "#2a1215" : "#111d16");
+    public string PublicIpPanelBorderHex => IsTesting ? "#1f3a5f" : (IsPublicIpError ? "#6e2629" : "#238636");
     public bool HasNotes => !string.IsNullOrWhiteSpace(Notes);
 
     partial void OnIsRunningChanged(bool value)
@@ -90,6 +111,78 @@ public sealed partial class RuleItemViewModel : ObservableObject
     partial void OnPublicIpBadgeChanged(string value)
     {
         OnPropertyChanged(nameof(HasPublicIp));
+    }
+
+    partial void OnIsTestingChanged(bool value) => NotifyPublicIpPanelProperties();
+    partial void OnPublicIpAddressChanged(string value) => NotifyPublicIpPanelProperties();
+    partial void OnPublicIpLocationChanged(string value) => OnPropertyChanged(nameof(HasPublicIpLocation));
+    partial void OnPublicIpIspChanged(string value) => OnPropertyChanged(nameof(HasPublicIpIsp));
+    partial void OnPublicIpDnsChanged(string value) => OnPropertyChanged(nameof(HasPublicIpDns));
+    partial void OnPublicIpTypeTagChanged(string value) => OnPropertyChanged(nameof(HasPublicIpTypeTag));
+    partial void OnIsPublicIpErrorChanged(bool value) => NotifyPublicIpPanelProperties();
+
+    public void ApplyConnectivityTestResult(ConnectivityTestResult res)
+    {
+        if (res.Success)
+        {
+            IsPublicIpError = false;
+            PublicIpErrorText = string.Empty;
+            PublicIpAddress = res.PublicIp;
+            PublicIpLocation = res.LocationSummary;
+            PublicIpIsp = res.Isp;
+            PublicIpDns = string.IsNullOrWhiteSpace(res.DnsServerUsed) ? string.Empty : $"DNS {res.DnsServerUsed}";
+            PublicIpLatency = $"{res.LatencyMs} ms";
+
+            if (res.IsProxyOrHosting.HasValue)
+            {
+                PublicIpTypeTag = res.IsProxyOrHosting.Value ? "VPN/DC" : "Residential";
+                PublicIpTypeColorHex = res.IsProxyOrHosting.Value ? "#e3b341" : "#3fb950";
+            }
+            else
+            {
+                PublicIpTypeTag = string.Empty;
+                PublicIpTypeColorHex = "#3fb950";
+            }
+
+            PublicIpBadge = $"{res.PublicIp} ({res.LatencyMs} ms)";
+        }
+        else
+        {
+            IsPublicIpError = true;
+            PublicIpAddress = string.Empty;
+            PublicIpLocation = string.Empty;
+            PublicIpIsp = string.Empty;
+            PublicIpDns = string.Empty;
+            PublicIpLatency = string.Empty;
+            PublicIpTypeTag = string.Empty;
+            PublicIpErrorText = string.IsNullOrWhiteSpace(res.ErrorMessage) ? "Connectivity test failed" : res.ErrorMessage;
+            PublicIpBadge = "Test Failed";
+        }
+
+        NotifyPublicIpPanelProperties();
+    }
+
+    public void ClearConnectivityTestResult()
+    {
+        IsPublicIpError = false;
+        PublicIpErrorText = string.Empty;
+        PublicIpAddress = string.Empty;
+        PublicIpLocation = string.Empty;
+        PublicIpIsp = string.Empty;
+        PublicIpDns = string.Empty;
+        PublicIpLatency = string.Empty;
+        PublicIpTypeTag = string.Empty;
+        PublicIpBadge = string.Empty;
+        NotifyPublicIpPanelProperties();
+    }
+
+    private void NotifyPublicIpPanelProperties()
+    {
+        OnPropertyChanged(nameof(HasPublicIpResult));
+        OnPropertyChanged(nameof(ShowPublicIpDetailPanel));
+        OnPropertyChanged(nameof(HasPublicIpSuccess));
+        OnPropertyChanged(nameof(PublicIpPanelBackgroundHex));
+        OnPropertyChanged(nameof(PublicIpPanelBorderHex));
     }
 
     public void UpdateAdapterStatus(NetworkAdapterInfo? adapter)
@@ -139,6 +232,9 @@ public sealed partial class RuleItemViewModel : ObservableObject
         OnPropertyChanged(nameof(HttpEndpoint));
         OnPropertyChanged(nameof(HostPort));
         OnPropertyChanged(nameof(UseIsolatedProfile));
+        OnPropertyChanged(nameof(ShowProfileBadge));
+        OnPropertyChanged(nameof(ProfileModeLabel));
+        OnPropertyChanged(nameof(ProfileBadgeColorHex));
         OnPropertyChanged(nameof(UseBoundDns));
         OnPropertyChanged(nameof(AutoStartProxy));
         OnPropertyChanged(nameof(Notes));

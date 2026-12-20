@@ -19,6 +19,9 @@ public sealed class JsonStorageService
 
     private readonly PortablePaths _paths;
 
+    public event Action<string>? StorageWarning;
+    public string? LastLoadWarning { get; private set; }
+
     public JsonStorageService(PortablePaths paths)
     {
         _paths = paths;
@@ -57,6 +60,12 @@ public sealed class JsonStorageService
 
     public void SaveRules(IReadOnlyList<AppRouteRule> rules) =>
         WriteJsonAtomic(_paths.RulesFilePath, rules);
+
+    public List<OpenVpnProfile> LoadVpnProfiles() =>
+        ReadJsonOrDefault(_paths.VpnProfilesFilePath, () => new List<OpenVpnProfile>());
+
+    public void SaveVpnProfiles(IReadOnlyList<OpenVpnProfile> profiles) =>
+        WriteJsonAtomic(_paths.VpnProfilesFilePath, profiles);
 
     /// <summary>
     /// Membuat preset rule awal (misalnya Microsoft Edge & Mozilla Firefox) saat aplikasi dibuka pertama kali.
@@ -104,7 +113,7 @@ public sealed class JsonStorageService
         return rules;
     }
 
-    private static T ReadJsonOrDefault<T>(string path, Func<T> fallbackFactory)
+    private T ReadJsonOrDefault<T>(string path, Func<T> fallbackFactory)
     {
         try
         {
@@ -122,8 +131,27 @@ public sealed class JsonStorageService
             T? parsed = JsonSerializer.Deserialize<T>(json, SerializerOptions);
             return parsed ?? fallbackFactory();
         }
-        catch
+        catch (Exception ex)
         {
+            string fileName = Path.GetFileName(path);
+            string backupInfo = string.Empty;
+            try
+            {
+                if (File.Exists(path))
+                {
+                    string backupPath = $"{path}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}.bak";
+                    File.Copy(path, backupPath, overwrite: true);
+                    backupInfo = $" Backup saved to {Path.GetFileName(backupPath)}.";
+                }
+            }
+            catch
+            {
+                // Abaikan bila proses backup file rusak gagal
+            }
+
+            string warning = $"Failed to load '{fileName}' ({ex.Message}). Using default data.{backupInfo}";
+            LastLoadWarning = warning;
+            StorageWarning?.Invoke(warning);
             return fallbackFactory();
         }
     }

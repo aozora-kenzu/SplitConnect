@@ -345,4 +345,381 @@ public sealed class AppLauncherAndStorageTests
             Assert.EndsWith("(Default)", adapters[0].QuickLabel, StringComparison.Ordinal);
         }
     }
+
+    [Fact]
+    public void FirefoxProfileManager_PrefersInstallDefaultOverLegacyProfileDefault()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SplitConnectFF_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string legacyDir = Path.Combine(tempDir, "Profiles", "qmj6l3as.default");
+            string releaseDir = Path.Combine(tempDir, "Profiles", "n58jqnwa.default-release");
+            Directory.CreateDirectory(legacyDir);
+            Directory.CreateDirectory(releaseDir);
+
+            File.WriteAllText(Path.Combine(tempDir, "installs.ini"), """
+                [308046B0AF4A39CB]
+                Default=Profiles/n58jqnwa.default-release
+                Locked=1
+                """);
+
+            File.WriteAllText(Path.Combine(tempDir, "profiles.ini"), """
+                [Profile0]
+                Name=default-release
+                IsRelative=1
+                Path=Profiles/n58jqnwa.default-release
+
+                [Install308046B0AF4A39CB]
+                Default=Profiles/n58jqnwa.default-release
+                Locked=1
+
+                [Profile1]
+                Name=default
+                IsRelative=1
+                Path=Profiles/qmj6l3as.default
+                Default=1
+                """);
+
+            string? resolved = FirefoxProfileManager.ResolveDefaultProfileFromDirectory(tempDir);
+            Assert.Equal(Path.GetFullPath(releaseDir), resolved);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void FirefoxProfileManager_ApplyAndRemoveManagedUserJs_PreservesExistingUserPrefs()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SplitConnectFF_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            string userJsPath = Path.Combine(tempDir, "user.js");
+            string existingPref = "user_pref(\"browser.tabs.warnOnClose\", false);";
+            File.WriteAllText(userJsPath, existingPref + Environment.NewLine);
+
+            var rule = new AppRouteRule
+            {
+                Name = "Firefox Main",
+                LaunchMode = AppLaunchMode.FirefoxBrowser,
+                LocalPort = 10801,
+                UseIsolatedProfile = false,
+                UseBoundDns = true
+            };
+
+            string block = FirefoxProfileManager.BuildMainProfileManagedBlock(rule);
+            FirefoxProfileManager.ApplyManagedUserJs(tempDir, block);
+
+            string applied = File.ReadAllText(userJsPath);
+            Assert.Contains(existingPref, applied);
+            Assert.Contains(FirefoxProfileManager.ManagedStartMarker, applied);
+            Assert.Contains("http://127.0.0.1:10801/splitconnect.pac", applied);
+
+            // Re-apply dengan port baru tidak boleh menduplikasi marker
+            rule.LocalPort = 10809;
+            FirefoxProfileManager.ApplyManagedUserJs(tempDir, FirefoxProfileManager.BuildMainProfileManagedBlock(rule));
+            string reapplied = File.ReadAllText(userJsPath);
+            Assert.Equal(1, reapplied.Split(FirefoxProfileManager.ManagedStartMarker).Length - 1);
+            Assert.Contains("http://127.0.0.1:10809/splitconnect.pac", reapplied);
+
+            // Remove mempertahankan preferensi user
+            Assert.True(FirefoxProfileManager.RemoveManagedUserJs(tempDir));
+            string afterRemove = File.ReadAllText(userJsPath);
+            Assert.Contains(existingPref, afterRemove);
+            Assert.DoesNotContain(FirefoxProfileManager.ManagedStartMarker, afterRemove);
+
+            // Jika user.js hanya berisi blok SplitConnect, file harus terhapus bersih
+            File.Delete(userJsPath);
+            FirefoxProfileManager.ApplyManagedUserJs(tempDir, block);
+            Assert.True(File.Exists(userJsPath));
+            Assert.True(FirefoxProfileManager.RemoveManagedUserJs(tempDir));
+            Assert.False(File.Exists(userJsPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void FirefoxProfileManager_CleanupPrefsJsIfManaged_OnlyCleansSplitConnectPrefs()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SplitConnectFF_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            string prefsPath = Path.Combine(tempDir, "prefs.js");
+
+            // 1. prefs.js manual milik user tanpa splitconnect.pac tidak boleh diubah
+            string manualContent =
+                "user_pref(\"browser.startup.homepage\", \"https://example.org\");\n" +
+                "user_pref(\"network.proxy.type\", 1);\n" +
+                "user_pref(\"network.proxy.socks\", \"10.0.0.2\");\n";
+            File.WriteAllText(prefsPath, manualContent);
+
+            Assert.False(FirefoxProfileManager.CleanupPrefsJsIfManaged(tempDir, 10801));
+            Assert.Equal(manualContent, File.ReadAllText(prefsPath));
+
+            // 2. prefs.js yang memuat splitconnect.pac hanya menghapus 6 pref terkelola
+            string managedContent =
+                "user_pref(\"browser.startup.homepage\", \"https://example.org\");\n" +
+                "user_pref(\"network.proxy.type\", 2);\n" +
+                "user_pref(\"network.proxy.autoconfig_url\", \"http://127.0.0.1:10801/splitconnect.pac\");\n" +
+                "user_pref(\"network.proxy.socks_remote_dns\", true);\n" +
+                "user_pref(\"network.trr.mode\", 5);\n" +
+                "user_pref(\"media.peerconnection.ice.proxy_only_if_behind_proxy\", true);\n" +
+                "user_pref(\"network.http.http3.enabled\", false);\n" +
+                "user_pref(\"privacy.donottrackheader.enabled\", true);\n";
+            File.WriteAllText(prefsPath, managedContent);
+
+            Assert.True(FirefoxProfileManager.CleanupPrefsJsIfManaged(tempDir, 10801));
+            string cleaned = File.ReadAllText(prefsPath);
+            Assert.Contains("browser.startup.homepage", cleaned);
+            Assert.Contains("privacy.donottrackheader.enabled", cleaned);
+            Assert.DoesNotContain("network.proxy.type", cleaned);
+            Assert.DoesNotContain("splitconnect.pac", cleaned);
+            Assert.DoesNotContain("network.trr.mode", cleaned);
+            Assert.DoesNotContain("media.peerconnection.ice.proxy_only_if_behind_proxy", cleaned);
+            Assert.DoesNotContain("network.http.http3.enabled", cleaned);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void PrepareLaunchSpec_FirefoxMainProfile_WritesManagedPacUserJsWithoutNoRemote()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SplitConnectTest_" + Guid.NewGuid().ToString("N"));
+        string mainProfileDir = Path.Combine(tempDir, "fake-main-profile");
+        try
+        {
+            Directory.CreateDirectory(mainProfileDir);
+            var paths = new PortablePaths(tempDir);
+            var launcher = new AppLauncherService(paths);
+            var rule = new AppRouteRule
+            {
+                Id = "r-ff-main",
+                Name = "Firefox Main",
+                LaunchMode = AppLaunchMode.FirefoxBrowser,
+                ExecutablePath = @"C:\Program Files\Mozilla Firefox\firefox.exe",
+                LocalPort = 10801,
+                UseIsolatedProfile = false,
+                ProfileFolderName = mainProfileDir,
+                UseBoundDns = true
+            };
+
+            AppLaunchSpec spec = launcher.PrepareLaunchSpec(rule, writeProfileFiles: true);
+
+            Assert.DoesNotContain("-no-remote", spec.Arguments);
+            Assert.Null(spec.IsolatedProfileDirectory);
+            Assert.Equal(Path.GetFullPath(mainProfileDir), spec.MainProfileDirectory);
+
+            string userJsPath = Path.Combine(mainProfileDir, "user.js");
+            Assert.True(File.Exists(userJsPath));
+
+            string content = File.ReadAllText(userJsPath);
+            Assert.Contains("user_pref(\"network.proxy.type\", 2);", content);
+            Assert.Contains("user_pref(\"network.proxy.autoconfig_url\", \"http://127.0.0.1:10801/splitconnect.pac\");", content);
+            Assert.Contains("user_pref(\"network.proxy.socks_remote_dns\", true);", content);
+            Assert.Contains("user_pref(\"media.peerconnection.ice.proxy_only_if_behind_proxy\", true);", content);
+            Assert.Contains("user_pref(\"network.http.http3.enabled\", false);", content);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void NetworkAdapterInfo_IncludesWifiSsidInDisplayAndQuickLabels()
+    {
+        var secondary = new NetworkAdapterInfo
+        {
+            Name = "Wi-Fi 2",
+            IPv4Address = "192.168.18.122",
+            WifiSsid = "Suci",
+            WifiSignalPercent = 84,
+            IsDefault = false
+        };
+
+        Assert.True(secondary.HasWifiSsid);
+        Assert.Equal("Wi-Fi 2 · Suci (192.168.18.122)", secondary.DisplayLabel);
+        Assert.Equal("Wi-Fi 2 (Suci)", secondary.QuickLabel);
+
+        var primary = new NetworkAdapterInfo
+        {
+            Name = "Wi-Fi",
+            IPv4Address = "172.20.10.2",
+            WifiSsid = "Aozora’s iPhone",
+            WifiSignalPercent = 93,
+            IsDefault = true
+        };
+
+        Assert.Equal("Wi-Fi · Aozora’s iPhone (172.20.10.2)", primary.DisplayLabel);
+        Assert.Equal("Wi-Fi (Aozora’s iPhone) (Default)", primary.QuickLabel);
+        Assert.EndsWith("(Default)", primary.QuickLabel, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void NetworkAdapterService_BuildsValidMetricCommands()
+    {
+        string setDefaultCmd = NetworkAdapterService.BuildSetDefaultMetricCommand(2, [16, 2, 0, 16]);
+        Assert.Equal(
+            "netsh interface ipv4 set interface 2 metric=5 && netsh interface ipv4 set interface 16 metric=50",
+            setDefaultCmd);
+
+        string resetCmd = NetworkAdapterService.BuildResetAutoMetricCommand([2, 16, 2, -1]);
+        Assert.Equal(
+            "netsh interface ipv4 set interface 2 metric=automatic && netsh interface ipv4 set interface 16 metric=automatic",
+            resetCmd);
+    }
+
+    [Fact]
+    public void NetworkAdapterService_ReadsConnectedWifiSsidsWithoutThrowingOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        IReadOnlyDictionary<Guid, (string Ssid, int SignalPercent)> ssids = NetworkAdapterService.GetConnectedWifiSsids();
+        foreach (var kv in ssids)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(kv.Value.Ssid));
+            Assert.InRange(kv.Value.SignalPercent, 0, 100);
+        }
+
+        var service = new NetworkAdapterService();
+        IReadOnlyList<NetworkAdapterInfo> adapters = service.GetAdapters();
+        Assert.NotNull(adapters);
+    }
+
+    [Fact]
+    public void AppLauncherService_MainFirefoxProcessFilter_IgnoresOtherProfileFlags()
+    {
+        const string isolatedRoot = @"D:\SplitConnect\data\profiles";
+        const string mainProfile = @"C:\Users\Test\AppData\Roaming\Mozilla\Firefox\Profiles\abc.default-release";
+
+        Assert.True(AppLauncherService.IsMainFirefoxProcessCommandLine(
+            "\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\"", isolatedRoot, mainProfile));
+        Assert.True(AppLauncherService.IsMainFirefoxProcessCommandLine(
+            $"\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\" -profile \"{mainProfile}\"", isolatedRoot, mainProfile));
+        Assert.True(AppLauncherService.IsMainFirefoxProcessCommandLine(
+            "\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\" -P default-release", isolatedRoot, mainProfile));
+
+        Assert.False(AppLauncherService.IsMainFirefoxProcessCommandLine(
+            "\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\" -contentproc -parentPid 1234", isolatedRoot, mainProfile));
+        Assert.False(AppLauncherService.IsMainFirefoxProcessCommandLine(
+            $"\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\" -no-remote -profile \"{isolatedRoot}\\ff\"", isolatedRoot, mainProfile));
+        Assert.False(AppLauncherService.IsMainFirefoxProcessCommandLine(
+            "\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\" -profile \"C:\\OtherProfile\"", isolatedRoot, mainProfile));
+        Assert.False(AppLauncherService.IsMainFirefoxProcessCommandLine(
+            "\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\" --profile \"C:\\OtherProfile\"", isolatedRoot, mainProfile));
+        Assert.False(AppLauncherService.IsMainFirefoxProcessCommandLine(
+            "\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\" -P Work", isolatedRoot, mainProfile));
+        Assert.False(AppLauncherService.IsMainFirefoxProcessCommandLine(
+            "\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\" -ProfileManager", isolatedRoot, mainProfile));
+    }
+
+    [Fact]
+    public void JsonStorageService_CorruptJson_CreatesBackupAndRaisesWarning()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SplitConnectCorrupt_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new PortablePaths(tempDir);
+            paths.EnsureDirectoriesExist();
+            File.WriteAllText(paths.RulesFilePath, "{ broken-json !!!");
+
+            string? capturedWarning = null;
+            var storage = new JsonStorageService(paths);
+            storage.StorageWarning += msg => capturedWarning = msg;
+
+            List<AppRouteRule> rules = storage.LoadRules();
+
+            Assert.Empty(rules);
+            Assert.NotNull(capturedWarning);
+            Assert.Contains("rules.json", capturedWarning);
+            Assert.Single(Directory.GetFiles(paths.DataDirectory, "rules.json.corrupt-*.bak"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void JsonStorageService_PersistsForceSmoothAnimationsDefaultTrue()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SplitConnectAnim_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var storage = new JsonStorageService(new PortablePaths(tempDir));
+            AppSettings defaults = storage.LoadSettings();
+            Assert.True(defaults.ForceSmoothAnimations);
+            Assert.False(defaults.VpnPanelExpanded);
+
+            defaults.ForceSmoothAnimations = false;
+            storage.SaveSettings(defaults);
+
+            AppSettings reloaded = storage.LoadSettings();
+            Assert.False(reloaded.ForceSmoothAnimations);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ProxyManagerService_ParsesDetailedIpApiJsonResponse()
+    {
+        const string validJson = """
+            {"status":"success","country":"Indonesia","countryCode":"ID","city":"Makassar","isp":"PT. Wireless Indonesia","as":"AS18004 PT WIRELESS INDONESIA","proxy":false,"hosting":false,"query":"114.79.38.38"}
+            """;
+
+        bool ok = ProxyManagerService.TryParseIpApiJson(
+            validJson,
+            out string ip,
+            out string country,
+            out string countryCode,
+            out string city,
+            out string isp,
+            out string asn,
+            out bool? isProxyOrHosting);
+
+        Assert.True(ok);
+        Assert.Equal("114.79.38.38", ip);
+        Assert.Equal("Indonesia", country);
+        Assert.Equal("ID", countryCode);
+        Assert.Equal("Makassar", city);
+        Assert.Equal("PT. Wireless Indonesia", isp);
+        Assert.Contains("AS18004", asn);
+        Assert.False(isProxyOrHosting);
+
+        Assert.False(ProxyManagerService.TryParseIpApiJson("{\"status\":\"fail\"}", out _, out _, out _, out _, out _, out _, out _));
+        Assert.False(ProxyManagerService.TryParseIpApiJson("not-json", out _, out _, out _, out _, out _, out _, out _));
+    }
 }

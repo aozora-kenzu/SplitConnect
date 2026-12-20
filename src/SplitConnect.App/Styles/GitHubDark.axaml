@@ -221,4 +221,24 @@
     <Setter Property="CornerRadius" Value="10" />
     <Setter Property="Padding" Value="7,2" />
   </Style>
+
+  <!-- Force Smooth Animations (aktif saat Settings.ForceSmoothAnimations = true) -->
+  <Style Selector="Window.smooth-animations Button">
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.14" />
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.14" />
+        <DoubleTransition Property="Opacity" Duration="0:0:0.14" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Window.smooth-animations Border.card">
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.14" />
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.14" />
+      </Transitions>
+    </Setter>
+  </Style>
 </Styles>

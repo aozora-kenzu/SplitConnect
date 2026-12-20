@@ -1,6 +1,8 @@
 using System.Net;
+using System.Net.Sockets;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using SplitConnect.Core.Launching;
 using SplitConnect.Core.Models;
@@ -27,6 +29,7 @@ public sealed partial class RuleEditorDialog : Window
     }
 
     private readonly AppRouteRule _workingCopy;
+    private readonly bool _isNew;
     private readonly List<ModeOption> _modeOptions =
     [
         new(AppLaunchMode.ChromiumBrowser, "Chromium Browser (Edge/Chrome/Brave)"),
@@ -45,6 +48,7 @@ public sealed partial class RuleEditorDialog : Window
         : this()
     {
         _workingCopy = rule.Clone();
+        _isNew = isNew;
         DialogTitle.Text = isNew ? "Add App Route Rule" : $"Edit Rule — {rule.Name}";
         SaveButton.Content = isNew ? "Create Rule" : "Save Changes";
 
@@ -96,21 +100,71 @@ public sealed partial class RuleEditorDialog : Window
             }
             ExePathBox.Text = preset.App.ExecutablePath;
             ModeCombo.SelectedItem = _modeOptions.FirstOrDefault(m => m.Mode == preset.App.LaunchMode) ?? _modeOptions[0];
+            if (_isNew)
+            {
+                IsolatedProfileCheck.IsChecked = preset.App.LaunchMode != AppLaunchMode.FirefoxBrowser;
+            }
             UpdateModeVisibility();
         }
     }
 
     private void OnModeChanged(object? sender, SelectionChangedEventArgs e) => UpdateModeVisibility();
+    private void OnProfileOptionChanged(object? sender, RoutedEventArgs e) => UpdateModeVisibility();
+    private void OnProfileOptionTextChanged(object? sender, TextChangedEventArgs e) => UpdateModeVisibility();
 
     private void UpdateModeVisibility()
     {
+        if (ModeCombo is null || ExecutableSection is null || IsolatedProfileCheck is null || ProfileFolderBox is null || ProfileHintText is null)
+        {
+            return;
+        }
+
         AppLaunchMode mode = (ModeCombo.SelectedItem as ModeOption)?.Mode ?? AppLaunchMode.ChromiumBrowser;
         bool isManual = mode == AppLaunchMode.ManualProxy;
         bool isBrowser = mode is AppLaunchMode.ChromiumBrowser or AppLaunchMode.FirefoxBrowser;
+        bool useIsolated = IsolatedProfileCheck.IsChecked == true;
 
         ExecutableSection.IsVisible = !isManual;
         IsolatedProfileCheck.IsEnabled = isBrowser;
         ProfileFolderBox.IsEnabled = isBrowser;
+
+        if (!isBrowser)
+        {
+            ProfileHintText.IsVisible = false;
+            return;
+        }
+
+        if (mode == AppLaunchMode.FirefoxBrowser && !useIsolated)
+        {
+            ProfileFolderBox.PlaceholderText = "Auto-detect main Firefox profile (or paste full path)";
+            string? detected = FirefoxProfileManager.ResolveMainProfileDirectory(
+                ExePathBox.Text ?? string.Empty,
+                ProfileFolderBox.Text);
+
+            if (!string.IsNullOrWhiteSpace(detected))
+            {
+                ProfileHintText.Text = $"Main Profile detected: {detected} (startup-safe local PAC — strict routing while active; recovers to DIRECT on next Firefox start if SplitConnect is closed).";
+                ProfileHintText.Foreground = Brush.Parse("#3fb950");
+            }
+            else
+            {
+                ProfileHintText.Text = "Main Firefox profile not found yet. Open Firefox once, paste the full profile path above, or enable Isolated Profile.";
+                ProfileHintText.Foreground = Brush.Parse("#e3b341");
+            }
+            ProfileHintText.IsVisible = true;
+        }
+        else if (useIsolated)
+        {
+            ProfileFolderBox.PlaceholderText = "auto from rule name";
+            ProfileHintText.Text = "Creates a separate clean portable profile inside data/profiles/.";
+            ProfileHintText.Foreground = Brush.Parse("#8b949e");
+            ProfileHintText.IsVisible = true;
+        }
+        else
+        {
+            ProfileFolderBox.PlaceholderText = "auto from rule name";
+            ProfileHintText.IsVisible = false;
+        }
     }
 
     private async void OnBrowseExeClick(object? sender, RoutedEventArgs e)
@@ -137,6 +191,10 @@ public sealed partial class RuleEditorDialog : Window
 
             AppLaunchMode inferred = BrowserDetector.InferLaunchMode(localPath);
             ModeCombo.SelectedItem = _modeOptions.FirstOrDefault(m => m.Mode == inferred) ?? _modeOptions[0];
+            if (_isNew && inferred is AppLaunchMode.FirefoxBrowser or AppLaunchMode.ChromiumBrowser)
+            {
+                IsolatedProfileCheck.IsChecked = inferred != AppLaunchMode.FirefoxBrowser;
+            }
             UpdateModeVisibility();
         }
     }
@@ -159,9 +217,12 @@ public sealed partial class RuleEditorDialog : Window
         }
 
         string customDns = (CustomDnsBox.Text ?? string.Empty).Trim();
-        if (!string.IsNullOrWhiteSpace(customDns) && !IPAddress.TryParse(customDns, out _))
+        if (!string.IsNullOrWhiteSpace(customDns) &&
+            (!IPAddress.TryParse(customDns, out IPAddress? dnsIp) ||
+             dnsIp.AddressFamily != AddressFamily.InterNetwork ||
+             IPAddress.IsLoopback(dnsIp)))
         {
-            ShowError("Custom DNS Server must be a valid IPv4 address (e.g. 1.1.1.1) or left blank.");
+            ShowError("Custom DNS Server must be a valid non-loopback IPv4 address (e.g. 1.1.1.1) or left blank.");
             return;
         }
 

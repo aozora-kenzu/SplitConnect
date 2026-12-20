@@ -22,6 +22,12 @@ public sealed partial class AdapterItemViewModel : ObservableObject
     public bool IsUp => Model.IsUp;
     public bool IsDefault => Model.IsDefault;
     public bool IsOnline => Model.IsUp && Model.HasIPv4;
+    public string WifiSsid => Model.WifiSsid;
+    public bool HasWifiSsid => Model.HasWifiSsid;
+    public string WifiSsidDisplay => Model.WifiSignalPercent >= 0
+        ? $"{Model.WifiSsid} ({Model.WifiSignalPercent}%)"
+        : Model.WifiSsid;
+    public bool CanSetAsDefault => IsOnline && !IsDefault && Model.HasGateway && Model.InterfaceIndex > 0;
     public string StatusText => IsOnline ? "Online" : "Offline";
     public int InterfaceIndex => Model.InterfaceIndex;
     public bool HasInterfaceIndex => Model.InterfaceIndex > 0;
@@ -48,6 +54,7 @@ public sealed partial class AdapterItemViewModel : ObservableObject
     };
 
     [ObservableProperty] private bool _isTesting;
+    [ObservableProperty] private bool _isSwitchingDefault;
     [ObservableProperty] private string _publicIpInfo = string.Empty;
     [ObservableProperty] private string _publicIpColorHex = "#8b949e";
     [ObservableProperty] private bool _isSelected;
@@ -57,6 +64,30 @@ public sealed partial class AdapterItemViewModel : ObservableObject
     public bool HasPublicIpInfo => !string.IsNullOrWhiteSpace(PublicIpInfo);
     public string CardBorderHex => IsSelected ? "#58a6ff" : (IsDefault ? "#238636" : "#30363d");
     public string CardBackgroundHex => IsSelected ? "#132238" : "#0d1117";
+    public string CompactSubtitleText => HasWifiSsid ? WifiSsidDisplay : Description;
+
+    public string CompactRuleBadgeText
+    {
+        get
+        {
+            if (IsDefault)
+            {
+                return RuleCount == 0 ? "Auto" : $"Auto +{RuleCount}";
+            }
+
+            if (RuleCount == 0)
+            {
+                return "0 apps";
+            }
+
+            if (ActiveRuleCount > 0)
+            {
+                return $"{ActiveRuleCount}/{RuleCount} active";
+            }
+
+            return RuleCount == 1 ? "1 app" : $"{RuleCount} apps";
+        }
+    }
 
     public string RuleBadgeText
     {
@@ -113,12 +144,14 @@ public sealed partial class AdapterItemViewModel : ObservableObject
     partial void OnRuleCountChanged(int value)
     {
         OnPropertyChanged(nameof(RuleBadgeText));
+        OnPropertyChanged(nameof(CompactRuleBadgeText));
         OnPropertyChanged(nameof(RuleBadgeColorHex));
     }
 
     partial void OnActiveRuleCountChanged(int value)
     {
         OnPropertyChanged(nameof(RuleBadgeText));
+        OnPropertyChanged(nameof(CompactRuleBadgeText));
         OnPropertyChanged(nameof(RuleBadgeColorHex));
     }
 }

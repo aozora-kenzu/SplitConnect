@@ -2,7 +2,7 @@
 
 <img src="src/SplitConnect.App/Assets/appicon.png" alt="SplitConnect Logo" width="96" height="96" />
 
-<h1>SplitConnect v1 (v1.1.0)</h1>
+<h1>SplitConnect v1 (v1.1.1)</h1>
 
 <p><strong>Portable Windows Per-Application Network Adapter Router</strong><br />
 Built with <strong>.NET 10</strong> + <strong>Avalonia UI 12</strong> &middot; Dual-Protocol SOCKS5 / HTTP CONNECT + <code>IP_UNICAST_IF</code> &amp; Bound DNS &middot; Zed-Inspired Dark Dock UI &amp; Ioskeley Mono</p>
@@ -66,11 +66,11 @@ Instead of relying on DLL injection, kernel drivers, or administrator elevation,
   Each route rule exposes a loopback endpoint supporting both SOCKS5 and HTTP/HTTPS CONNECT on a single port, paired with a pure C# UDP/53 bound DNS resolver with per-interface TTL caching to prevent DNS leaks.
 - **One-Click Browser & CLI Launchers**
   - **Chromium Browsers (Edge, Chrome, Brave, Vivaldi):** Launches with `--proxy-server`, `--host-resolver-rules`, and isolated `--user-data-dir` inside `data/profiles/`.
-  - **Mozilla Firefox:** Generates an isolated portable `user.js` (`network.proxy.socks_remote_dns = true`, `network.trr.mode = 5`) and launches with `-no-remote -profile`.
+  - **Mozilla Firefox:** Supports both **Main Profile** (auto-detects `installs.ini`/`profiles.ini`, manages a startup-safe local `/splitconnect.pac` block inside `user.js`, cleans up on stop) and **Isolated Profile** (`user.js` + `-no-remote -profile`), with WebRTC proxy-only and HTTP/3 disabled.
   - **CLI / Dev Tools:** Injects `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY` environment variables.
   - **Manual Proxy:** One-click copy for any app supporting SOCKS5 or HTTP proxy settings.
-- **System Tray, Zed-Inspired GitHub Dark UI & Portable Self-Updater**
-  Native Windows System Tray integration (minimize to tray on close, start minimized to tray, quick Start/Stop All routes), custom frameless titlebar, collapsible Live Traffic Logs drawer, bundled `Ioskeley Mono` font and 38 Hugeicons SVGs, single-instance named mutex, window geometry restoration, and SHA-256 verified GitHub Releases self-update preserving `data/`.
+- **Wi-Fi SSID, Default Adapter Switching & Zed-Inspired GitHub Dark UI**
+  Native `wlanapi.dll` SSID & signal strength badges, on-demand UAC **Set Default** / **Reset Auto Metric** buttons, native Windows System Tray integration, `ForceSmoothAnimations` toggle, custom frameless titlebar, collapsible Live Traffic Logs drawer, bundled `Ioskeley Mono` font and 38 Hugeicons SVGs, single-instance named mutex, window geometry restoration, and SHA-256 verified GitHub Releases self-update preserving `data/`.
 
 ---
 
@@ -78,17 +78,18 @@ Instead of relying on DLL injection, kernel drivers, or administrator elevation,
 
 | Category | Features |
 | :--- | :--- |
-| **Network Adapters** | Automatic Windows `DEFAULT` route detection (`GetBestInterface`), IPv4 `InterfaceIndex` tracking, real-time classification (`Wi-Fi`, `Ethernet`, `USB / Tethering`, `VPN / Tunnel`), master-detail sidebar navigation, per-adapter connectivity & Public IP test |
-| **Local Proxy Engine** | Strict `IP_UNICAST_IF` + `Socket.Bind` outbound connections, loopback dual-protocol `SOCKS5` + `HTTP/HTTPS CONNECT`, port collision detection, per-route active/total connection counts, TX/RX byte counters, quick inline adapter switcher |
-| **DNS Isolation** | Bound UDP/53 RFC 1035 resolver with `IP_UNICAST_IF`, adapter DNS + fallback DNS + custom IPv4 override + per-interface TTL caching |
-| **App Launching** | Registry-free browser detection, isolated portable profiles in `data/profiles/`, Chromium flags, Firefox `user.js` generator, CLI env proxy injection, PID & native command-line tracking for safe auto-restart on adapter switch |
-| **Portable UX & Tray** | Zero Registry & zero `%AppData%`, Windows System Tray (minimize on close, start minimized, live route status menu), single-instance mutex, `window-state.json` restore, custom GitHub Dark modals, in-app toasts, daily logs, SHA-256 self-updater |
+| **Network Adapters** | Automatic Windows `DEFAULT` route detection (`GetBestInterface`), native Wi-Fi SSID & signal strength (`wlanapi.dll`), on-demand UAC **Set Default** / **Reset Auto Metric**, IPv4 `InterfaceIndex` tracking, real-time classification (`Wi-Fi`, `Ethernet`, `USB / Tethering`, `VPN / Tunnel`), compact master-detail sidebar navigation, detailed **Verify Public IP** diagnostics (`ip-api.com` geolocation, ISP/ASN, DNS, latency, and `Residential` / `VPN/DC` classification on each rule card) |
+| **OpenVPN (`.ovpn`)** | Collapsible sidebar panel (collapsed by default), dual binary detection (system-installed OpenVPN + portable `data/tools/openvpn/` + custom path), 1-click in-app **Download Portable + Driver** (official OpenVPN `2.6.22` + Wintun `0.14.1`, SHA-256 verified, driver-only `TAP-Windows6` + `Wintun` setup, `TAP-Windows6` priority for UAC Admin / `topology net30` compatibility), **Split-Only Mode** (`route-metric 500`, ignores `redirect-gateway`/`block-outside-dns`), Windows DPAPI (`CurrentUser`) credential encryption with log redaction, loopback management socket monitoring & clean disconnect |
+| **Local Proxy Engine** | Strict `IP_UNICAST_IF` + `Socket.Bind` outbound connections, loopback dual-protocol `SOCKS5` + `HTTP/HTTPS CONNECT` + `/splitconnect.pac`, TCP half-close drain, port collision detection, per-route active/total connection counts, TX/RX byte counters, automatic proxy restart on edit & quick adapter switch |
+| **DNS Isolation** | Bound UDP/53 RFC 1035 resolver with `IP_UNICAST_IF`, strict sender IP/port verification, adapter DNS + fallback DNS + custom IPv4 override + DNS-aware TTL caching |
+| **App Launching** | Registry-free browser detection, Chromium flags & isolated profiles in `data/profiles/`, Firefox **Main Profile** (startup-safe PAC `user.js` + cleanup) & **Isolated Profile** with WebRTC/HTTP3 hardening, CLI env proxy injection, PID & native command-line tracking for safe auto-restart |
+| **Portable UX & Tray** | Portable `data/` state & corrupt-JSON backup warnings, Windows System Tray, `ForceSmoothAnimations` instant toggle, single-instance mutex, `window-state.json` restore, custom GitHub Dark modals, in-app toasts, daily logs, SHA-256 self-updater |
 
 ---
 
 ## Portable Setup & Directory Layout
 
-Build locally or download `SplitConnect.exe` / `SplitConnect-v1.1.0-win-x64-portable.zip` from the [Releases](https://github.com/aozora-kenzu/SplitConnect/releases) page (verify checksum with `.sha256`), and place `SplitConnect.exe` in any writable folder.
+Build locally or download `SplitConnect.exe` / `SplitConnect-v1.1.1-win-x64-portable.zip` from the [Releases](https://github.com/aozora-kenzu/SplitConnect/releases) page (verify checksum with `.sha256`), and place `SplitConnect.exe` in any writable folder.
 
 All runtime files stay inside `data/` alongside `SplitConnect.exe`:
 
@@ -97,9 +98,12 @@ SplitConnect/
 ├── SplitConnect.exe
 └── data/
     ├── rules.json             # App routing rules & adapter bindings
+    ├── vpn-profiles.json      # Imported OpenVPN profiles (DPAPI-encrypted creds)
     ├── settings.json          # Portable global & System Tray settings
     ├── window-state.json      # Saved size, position & Maximized state
     ├── profiles/              # Isolated portable Chromium/Firefox profiles
+    ├── vpn/                   # Imported .ovpn files & temporary runtime files
+    ├── tools/openvpn/         # Optional portable openvpn.exe + wintun.dll
     ├── logs/
     │   └── splitconnect-YYYY-MM-DD.log
     └── updates/               # Staged SHA-256 verified update packages
@@ -139,7 +143,7 @@ SplitConnect/
 │   ├── SplitConnect.Core/     # Zero-dependency .NET 10 engine (Adapters, IP_UNICAST_IF, Bound DNS, Proxy, Launcher, Storage, Updater)
 │   └── SplitConnect.App/      # Avalonia UI 12 MVVM desktop client, System Tray, GitHub Dark theme, Ioskeley Mono & 38 Hugeicons SVGs
 ├── tests/
-│   └── SplitConnect.Core.Tests/ # Offline xUnit suite (22 tests)
+│   └── SplitConnect.Core.Tests/ # Offline xUnit suite (53 tests)
 └── scripts/
     ├── generate-icon.ps1      # Programmatic multi-size favicon.ico & appicon.png generator
     └── publish.ps1            # Single-file win-x64 release publisher + SHA-256 generator

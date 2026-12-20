@@ -1,0 +1,122 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:SplitConnect.App.Controls"
+        x:Class="SplitConnect.App.Views.OpenVpnProfileDialog"
+        Width="580"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowDecorations="None"
+        WindowStartupLocation="CenterOwner"
+        Background="#161b22">
+
+  <Border BorderBrush="#30363d" BorderThickness="1" CornerRadius="6" Background="#161b22">
+    <StackPanel Spacing="12" Margin="20">
+      <!-- Header -->
+      <DockPanel LastChildFill="True">
+        <Button DockPanel.Dock="Right" Classes="ghost" Click="OnCancelClick" ToolTip.Tip="Close">
+          <controls:HugeIcon NameIcon="cancel-01" Size="15" StrokeHex="#8b949e" />
+        </Button>
+        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <controls:HugeIcon NameIcon="shield-check" Size="18" StrokeHex="#bc8cff" />
+          <TextBlock x:Name="DialogTitle" Text="Import OpenVPN Profile (.ovpn)" FontSize="14" FontWeight="SemiBold" />
+        </StackPanel>
+      </DockPanel>
+
+      <Border Height="1" Background="#21262d" />
+
+      <!-- Binary Status Banner -->
+      <Border x:Name="BinaryBanner" Background="#0d1117" BorderBrush="#30363d" BorderThickness="1" CornerRadius="5" Padding="10,8">
+        <StackPanel Spacing="6">
+          <DockPanel LastChildFill="True">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0" VerticalAlignment="Center">
+              <Button x:Name="DownloadPortableBtn" Classes="primary" Click="OnDownloadPortableClick" Padding="9,4">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <controls:HugeIcon NameIcon="download-04" Size="12" StrokeHex="#ffffff" />
+                  <TextBlock x:Name="DownloadPortableBtnText" Text="Download Portable + Driver" FontSize="11" />
+                </StackPanel>
+              </Button>
+              <Button x:Name="OpenToolsBtn" Click="OnOpenToolsFolderClick" Padding="8,4">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <controls:HugeIcon NameIcon="folder-01" Size="12" StrokeHex="#e3b341" />
+                  <TextBlock Text="Open tools/" FontSize="11" />
+                </StackPanel>
+              </Button>
+            </StackPanel>
+            <TextBlock x:Name="BinaryStatusText" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" />
+          </DockPanel>
+          <ProgressBar x:Name="DownloadProgressBar"
+                       IsVisible="False"
+                       Minimum="0"
+                       Maximum="100"
+                       Height="5"
+                       Foreground="#3fb950"
+                       Background="#21262d" />
+        </StackPanel>
+      </Border>
+
+      <!-- .ovpn File Picker -->
+      <StackPanel Spacing="4">
+        <TextBlock Text="OpenVPN Configuration File (.ovpn)" Classes="muted" FontSize="11.5" />
+        <Grid ColumnDefinitions="*,8,Auto">
+          <TextBox Grid.Column="0" x:Name="OvpnPathBox" PlaceholderText="Select a .ovpn file to import into data/vpn/..." />
+          <Button Grid.Column="2" Click="OnBrowseOvpnClick">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <controls:HugeIcon NameIcon="folder-01" Size="14" StrokeHex="#e3b341" />
+              <TextBlock Text="Browse .ovpn" FontSize="12" />
+            </StackPanel>
+          </Button>
+        </Grid>
+        <TextBlock x:Name="ParsedMetaText" IsVisible="False" FontSize="10.5" Classes="dim" />
+      </StackPanel>
+
+      <!-- Profile Name -->
+      <StackPanel Spacing="4">
+        <TextBlock Text="Profile Name" Classes="muted" FontSize="11.5" />
+        <TextBox x:Name="NameBox" PlaceholderText="e.g. Singapore VPN" />
+      </StackPanel>
+
+      <!-- Credentials (DPAPI Encrypted) -->
+      <Border Background="#0d1117" BorderBrush="#21262d" BorderThickness="1" CornerRadius="5" Padding="12">
+        <StackPanel Spacing="8">
+          <TextBlock Text="CREDENTIALS (OPTIONAL — ENCRYPTED WITH WINDOWS DPAPI)" Classes="section-title" />
+          <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="Username" Classes="muted" FontSize="11" Margin="0,0,0,3" />
+            <TextBox Grid.Row="1" Grid.Column="0" x:Name="UsernameBox" PlaceholderText="Required if .ovpn uses auth-user-pass" />
+
+            <TextBlock Grid.Row="0" Grid.Column="2" Text="Password" Classes="muted" FontSize="11" Margin="0,0,0,3" />
+            <TextBox Grid.Row="1" Grid.Column="2" x:Name="PasswordBox" PasswordChar="•" PlaceholderText="Leave blank if not required" />
+          </Grid>
+          <TextBlock x:Name="AuthHintText" IsVisible="False" FontSize="10.5" Foreground="#e3b341" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
+      <!-- Routing Options -->
+      <StackPanel Spacing="6">
+        <CheckBox x:Name="SplitOnlyCheck"
+                  Content="Split-Only Mode (keep Windows default network; route only assigned apps via VPN)" />
+        <CheckBox x:Name="UseWintunCheck"
+                  Content="Prefer Wintun when TAP-Windows6 is unavailable (TAP-Windows6 is used by default for UAC &amp; net30 compatibility)" />
+      </StackPanel>
+
+      <!-- Extra Args & Notes -->
+      <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,Auto">
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="Extra OpenVPN Args (optional)" Classes="muted" FontSize="11.5" Margin="0,0,0,4" />
+        <TextBox Grid.Row="1" Grid.Column="0" x:Name="ExtraArgsBox" PlaceholderText="e.g. --verb 4" />
+
+        <TextBlock Grid.Row="0" Grid.Column="2" Text="Notes (optional)" Classes="muted" FontSize="11.5" Margin="0,0,0,4" />
+        <TextBox Grid.Row="1" Grid.Column="2" x:Name="NotesBox" PlaceholderText="e.g. SG server" />
+      </Grid>
+
+      <!-- Validation Error -->
+      <TextBlock x:Name="ErrorText" IsVisible="False" Foreground="#f85149" FontSize="11.5" TextWrapping="Wrap" />
+
+      <Border Height="1" Background="#21262d" />
+
+      <!-- Footer -->
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <Button Content="Cancel" Click="OnCancelClick" MinWidth="84" />
+        <Button x:Name="SaveButton" Content="Save Profile" Classes="primary" Click="OnSaveClick" MinWidth="115" />
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>

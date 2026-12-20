@@ -41,12 +41,15 @@ public sealed class AppSettings
     public bool EnableSystemTray { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool StartMinimizedToTray { get; set; }
+    public bool ForceSmoothAnimations { get; set; } = true;
     public string DefaultFallbackDns { get; set; } = "1.1.1.1";
+    public string CustomOpenVpnExecutablePath { get; set; } = string.Empty;
     public int MaxLiveLogEntries { get; set; } = 500;
     public bool WriteFileLogs { get; set; } = true;
     public bool LogIndividualConnections { get; set; } = true;
     public bool SidebarCollapsed { get; set; }
     public bool LogPanelExpanded { get; set; } = true;
+    public bool VpnPanelExpanded { get; set; }
     public double LogPanelHeight { get; set; } = 190;
     public int ConnectTimeoutMs { get; set; } = 10000;
 }
@@ -74,9 +77,31 @@ public sealed record ConnectivityTestResult
     public string DnsServerUsed { get; init; } = string.Empty;
     public string ResolvedTargetIp { get; init; } = string.Empty;
     public string PublicIp { get; init; } = string.Empty;
+    public string Country { get; init; } = string.Empty;
+    public string CountryCode { get; init; } = string.Empty;
+    public string City { get; init; } = string.Empty;
+    public string Isp { get; init; } = string.Empty;
+    public string Asn { get; init; } = string.Empty;
+    public bool? IsProxyOrHosting { get; init; }
     public long LatencyMs { get; init; }
     public string ErrorMessage { get; init; } = string.Empty;
     public DateTimeOffset TestedAtUtc { get; init; } = DateTimeOffset.UtcNow;
+
+    public string LocationSummary
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(City) && !string.IsNullOrWhiteSpace(CountryCode))
+            {
+                return $"{City}, {CountryCode}";
+            }
+            if (!string.IsNullOrWhiteSpace(Country))
+            {
+                return Country;
+            }
+            return CountryCode;
+        }
+    }
 }
 
 /// <summary>
