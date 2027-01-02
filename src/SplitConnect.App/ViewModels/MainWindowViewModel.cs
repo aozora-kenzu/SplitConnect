@@ -283,6 +283,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     public IReadOnlyList<NetworkAdapterInfo> GetCurrentAdapters() => _allAdapters;
+    public IReadOnlyList<AppRouteRule> GetCurrentRules() => _allRules.Select(r => r.Model).ToList();
 
     /// <summary>
     /// Menentukan adapter awal yang otomatis dipilih saat membuka dialog tambah rule.
@@ -519,11 +520,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public async Task AddOrUpdateRuleAsync(AppRouteRule edited, bool isNew)
     {
+        AppRouteRule? duplicatePortRule = ProxyManagerService.FindDuplicatePortRule(
+            _allRules.Select(r => r.Model),
+            edited.LocalPort,
+            excludeRuleId: isNew ? null : edited.Id);
+        if (duplicatePortRule is not null)
+        {
+            string conflictMsg = $"Local port {edited.LocalPort} is already assigned to rule '{duplicatePortRule.Name}'. Choose a different port.";
+            AppendLocalLog(LogLevelKind.Warning, "RULE", edited.Name, conflictMsg);
+            ShowToast(conflictMsg, LogLevelKind.Error);
+            return;
+        }
+
         RuleItemViewModel? restartTarget = null;
         AppRouteRule? previousSnapshot = null;
+        RuleEditImpact? editImpact = null;
         bool wasRunning = false;
         bool isMainFirefox = false;
-        bool runtimeChanged = false;
 
         _syncQuickAdaptersDepth++;
         try
@@ -547,25 +560,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     CopyRuleProperties(edited, existing.Model);
                     existing.NotifyModelChanged();
 
-                    bool wasMainFirefox = previousSnapshot.LaunchMode == AppLaunchMode.FirefoxBrowser && !previousSnapshot.UseIsolatedProfile;
                     isMainFirefox = existing.Model.LaunchMode == AppLaunchMode.FirefoxBrowser && !existing.Model.UseIsolatedProfile;
-                    bool exeChanged = !string.Equals(previousSnapshot.ExecutablePath, existing.Model.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+                    editImpact = AppRouteRule.EvaluateEditImpact(previousSnapshot, existing.Model);
 
-                    if (wasMainFirefox && (!isMainFirefox || exeChanged))
+                    if (editImpact.CleanupPreviousMainFirefoxRequired)
                     {
                         CleanupRuleIntegrationIfNeeded(previousSnapshot);
                     }
-
-                    runtimeChanged =
-                        previousSnapshot.LocalPort != existing.Model.LocalPort ||
-                        !string.Equals(previousSnapshot.AdapterId, existing.Model.AdapterId, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(previousSnapshot.AdapterName, existing.Model.AdapterName, StringComparison.OrdinalIgnoreCase) ||
-                        previousSnapshot.UseBoundDns != existing.Model.UseBoundDns ||
-                        !string.Equals(previousSnapshot.CustomDnsServer, existing.Model.CustomDnsServer, StringComparison.OrdinalIgnoreCase) ||
-                        previousSnapshot.LaunchMode != existing.Model.LaunchMode ||
-                        previousSnapshot.UseIsolatedProfile != existing.Model.UseIsolatedProfile ||
-                        exeChanged ||
-                        !string.Equals(previousSnapshot.ProfileFolderName, existing.Model.ProfileFolderName, StringComparison.OrdinalIgnoreCase);
 
                     restartTarget = existing;
 
@@ -598,15 +599,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        if (wasRunning && runtimeChanged && previousSnapshot is not null)
+        if (wasRunning && editImpact is not null && editImpact.AnyRuntimeChange && previousSnapshot is not null)
         {
-            bool needsAppRestart =
-                previousSnapshot.LocalPort != restartTarget.Model.LocalPort ||
-                previousSnapshot.UseIsolatedProfile != restartTarget.Model.UseIsolatedProfile ||
-                previousSnapshot.LaunchMode != restartTarget.Model.LaunchMode;
-
-            bool wasAppRunning = needsAppRestart &&
-                restartTarget.CanLaunchApp &&
+            bool wasAppRunning = editImpact.AppRestartRequired &&
+                previousSnapshot.LaunchMode != AppLaunchMode.ManualProxy &&
                 await Task.Run(() => Launcher.IsRuleAppRunning(previousSnapshot));
 
             if (wasAppRunning)
@@ -615,23 +611,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     LogLevelKind.Info,
                     "RULE",
                     restartTarget.Name,
-                    "Rule endpoint/profile changed: closing running app before restarting proxy...");
+                    "Rule launch/profile settings changed: closing running app before applying changes...");
                 await Launcher.StopRuleAppAsync(previousSnapshot);
             }
 
-            await ProxyManager.StopRuleAsync(restartTarget.Id);
-            restartTarget.UpdateRuntimeSnapshot(null);
-
-            var (started, startMsg) = await ProxyManager.StartRuleAsync(restartTarget.Model, Settings, _allAdapters);
-            if (!started)
+            if (editImpact.ProxyRestartRequired)
             {
-                AppendLocalLog(LogLevelKind.Error, "RULE", restartTarget.Name, $"Proxy restart failed: {startMsg}");
-                ShowToast($"Rule '{restartTarget.Name}' updated, but proxy restart failed: {startMsg}", LogLevelKind.Error);
-                RefreshTelemetry();
-                return;
-            }
+                await ProxyManager.StopRuleAsync(restartTarget.Id);
+                restartTarget.UpdateRuntimeSnapshot(null);
 
-            restartTarget.UpdateRuntimeSnapshot(ProxyManager.GetSnapshot(restartTarget.Id));
+                var (started, startMsg) = await ProxyManager.StartRuleAsync(restartTarget.Model, Settings, _allAdapters);
+                if (!started)
+                {
+                    AppendLocalLog(LogLevelKind.Error, "RULE", restartTarget.Name, $"Proxy restart failed: {startMsg}");
+                    ShowToast($"Rule '{restartTarget.Name}' updated, but proxy restart failed: {startMsg}", LogLevelKind.Error);
+                    RefreshTelemetry();
+                    return;
+                }
+
+                restartTarget.UpdateRuntimeSnapshot(ProxyManager.GetSnapshot(restartTarget.Id));
+            }
 
             if (isMainFirefox)
             {
@@ -639,19 +638,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 AppendLocalLog(applied ? LogLevelKind.Success : LogLevelKind.Warning, "PROFILE", restartTarget.Name, applyMsg);
             }
 
-            if (wasAppRunning)
+            if (wasAppRunning && restartTarget.CanLaunchApp)
             {
                 var (launched, _, launchMsg) = Launcher.LaunchRule(restartTarget.Model);
                 AppendLocalLog(launched ? LogLevelKind.Success : LogLevelKind.Error, "RULE", restartTarget.Name, launchMsg);
+                string restartedScope = editImpact.ProxyRestartRequired ? "proxy & app restarted" : "app restarted";
+                string failedScope = editImpact.ProxyRestartRequired
+                    ? $"Rule '{restartTarget.Name}' updated & proxy restarted, but app relaunch failed: {launchMsg}"
+                    : $"Rule '{restartTarget.Name}' updated, but app relaunch failed: {launchMsg}";
                 ShowToast(
-                    launched
-                        ? $"Rule '{restartTarget.Name}' updated — proxy & app restarted."
-                        : $"Rule '{restartTarget.Name}' updated & proxy restarted, but app relaunch failed: {launchMsg}",
+                    launched ? $"Rule '{restartTarget.Name}' updated — {restartedScope}." : failedScope,
                     launched ? LogLevelKind.Success : LogLevelKind.Error);
+            }
+            else if (editImpact.ProxyRestartRequired)
+            {
+                ShowToast($"Rule '{restartTarget.Name}' updated — proxy restarted.", LogLevelKind.Success);
             }
             else
             {
-                ShowToast($"Rule '{restartTarget.Name}' updated — proxy restarted.", LogLevelKind.Success);
+                ShowToast($"Rule '{restartTarget.Name}' updated.", LogLevelKind.Success);
             }
 
             RefreshTelemetry();
@@ -1271,12 +1276,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (VpnService.IsConnectedOrConnecting(vm.Id))
         {
             await VpnService.DisconnectAsync(vm.Id);
+            vm.UpdateRuntimeStatus(VpnService.GetStatus(vm.Id));
+            NotifyVpnCompactStatus();
             ShowToast($"Disconnected OpenVPN '{vm.Name}'.", LogLevelKind.Info);
             return;
         }
 
         var (success, message) = await VpnService.ConnectAsync(vm.Model, Settings);
-        ShowToast(message, success ? LogLevelKind.Info : LogLevelKind.Warning);
+        OpenVpnRuntimeStatus status = VpnService.GetStatus(vm.Id);
+        vm.UpdateRuntimeStatus(status);
+        NotifyVpnCompactStatus();
+
+        if (success)
+        {
+            ShowToast(message, LogLevelKind.Info);
+        }
+        else if (status.State != OpenVpnConnectionState.Error || string.IsNullOrWhiteSpace(status.LastError))
+        {
+            ShowToast(message, LogLevelKind.Warning);
+        }
     }
 
     private void OnVpnStatusChanged(OpenVpnRuntimeStatus status)

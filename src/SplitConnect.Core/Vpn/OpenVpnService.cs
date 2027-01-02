@@ -198,7 +198,8 @@ public sealed class OpenVpnService : IAsyncDisposable
     /// <summary>
     /// Menentukan driver Windows efektif untuk OpenVPN standalone UAC Admin.
     /// Karena Wintun pada OpenVPN 2.6 membutuhkan privilege SYSTEM (Interactive Service),
-    /// TAP-Windows6 selalu diprioritaskan agar kompatibel dengan UAC Admin maupun topology net30/subnet.
+    /// TAP-Windows6 selalu diprioritaskan saat tersedia agar kompatibel dengan UAC Admin maupun topology net30/subnet.
+    /// Saat TAP-Windows6 tidak tersedia, Wintun hanya dipilih jika opsi Prefer Wintun (UseWintun) diaktifkan.
     /// </summary>
     public static string? ResolveEffectiveWindowsDriver(
         OpenVpnProfile profile,
@@ -216,7 +217,7 @@ public sealed class OpenVpnService : IAsyncDisposable
             return "tap-windows6";
         }
 
-        if (binary.HasWintunDriver && !ContainsTopologyNet30(originalOvpn))
+        if (profile.UseWintun && binary.HasWintunDriver && !ContainsTopologyNet30(originalOvpn))
         {
             return "wintun";
         }
@@ -480,7 +481,9 @@ public sealed class OpenVpnService : IAsyncDisposable
     {
         if (!OperatingSystem.IsWindows())
         {
-            return (false, "OpenVPN connection management is only supported on Windows.");
+            const string msg = "OpenVPN connection management is only supported on Windows.";
+            SetErrorStatus(profile.Id, msg);
+            return (false, msg);
         }
 
         if (_sessions.ContainsKey(profile.Id))
@@ -491,18 +494,24 @@ public sealed class OpenVpnService : IAsyncDisposable
         OpenVpnBinaryInfo binary = DetectOpenVpnBinary(settings.CustomOpenVpnExecutablePath);
         if (!binary.IsAvailable)
         {
-            return (false, "OpenVPN binary (openvpn.exe) not found. Click 'Download Portable + Driver' to set it up automatically.");
+            const string msg = "OpenVPN binary (openvpn.exe) not found. Click 'Download Portable + Driver' to set it up automatically.";
+            SetErrorStatus(profile.Id, msg);
+            return (false, msg);
         }
 
         if (!binary.HasAnyVirtualDriver)
         {
-            return (false, "No OpenVPN virtual network driver (TAP-Windows6/Wintun/DCO) is installed on Windows. Click 'Install Driver' to set it up automatically.");
+            const string msg = "No OpenVPN virtual network driver (TAP-Windows6/Wintun/DCO) is installed on Windows. Click 'Install Driver' to set it up automatically.";
+            SetErrorStatus(profile.Id, msg);
+            return (false, msg);
         }
 
         string ovpnSourcePath = GetOvpnFullPath(profile);
         if (string.IsNullOrWhiteSpace(profile.OvpnFileName) || !File.Exists(ovpnSourcePath))
         {
-            return (false, $"Config file '{profile.OvpnFileName}' was not found in data/vpn/. Re-import the .ovpn file.");
+            string msg = $"Config file '{profile.OvpnFileName}' was not found in data/vpn/. Re-import the .ovpn file.";
+            SetErrorStatus(profile.Id, msg);
+            return (false, msg);
         }
 
         string? authFilePath = null;
@@ -512,7 +521,9 @@ public sealed class OpenVpnService : IAsyncDisposable
             string password = DpapiSecretProtector.UnprotectFromBase64(profile.ProtectedPassword);
             if (string.IsNullOrWhiteSpace(profile.Username) || string.IsNullOrEmpty(password))
             {
-                return (false, "This .ovpn profile requires Username & Password. Edit the profile to enter credentials.");
+                const string msg = "This .ovpn profile requires Username & Password. Edit the profile to enter credentials.";
+                SetErrorStatus(profile.Id, msg);
+                return (false, msg);
             }
 
             secretsToRedact.Add(password);
@@ -559,7 +570,9 @@ public sealed class OpenVpnService : IAsyncDisposable
             if (proc is null)
             {
                 CleanupSessionFiles(runtimeOvpnPath, authFilePath);
-                return (false, "Failed to start OpenVPN process.");
+                const string msg = "Failed to start OpenVPN process.";
+                SetErrorStatus(profile.Id, msg);
+                return (false, msg);
             }
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
@@ -571,12 +584,7 @@ public sealed class OpenVpnService : IAsyncDisposable
         catch (Exception ex)
         {
             CleanupSessionFiles(runtimeOvpnPath, authFilePath);
-            SetStatus(new OpenVpnRuntimeStatus
-            {
-                ProfileId = profile.Id,
-                State = OpenVpnConnectionState.Error,
-                LastError = ex.Message
-            });
+            SetErrorStatus(profile.Id, ex.Message);
             return (false, $"OpenVPN start error: {ex.Message}");
         }
 
@@ -617,6 +625,14 @@ public sealed class OpenVpnService : IAsyncDisposable
     {
         if (!_sessions.TryGetValue(profileId, out ActiveSession? session))
         {
+            if (IsConnectedOrConnecting(profileId))
+            {
+                SetStatus(new OpenVpnRuntimeStatus
+                {
+                    ProfileId = profileId,
+                    State = OpenVpnConnectionState.Disconnected
+                });
+            }
             return;
         }
 
@@ -823,7 +839,18 @@ public sealed class OpenVpnService : IAsyncDisposable
                 if (shouldRetryTap)
                 {
                     EmitLog(LogLevelKind.Warning, session.Profile.Name, "Server requires topology net30 / TAP-Windows6 — automatically retrying with TAP-Windows6 driver...");
-                    _ = Task.Run(() => ConnectInternalAsync(session.Profile, session.SettingsSnapshot, forceTapFallback: true, CancellationToken.None));
+                    _ = Task.Run(async () =>
+                    {
+                        var (retryOk, retryMsg) = await ConnectInternalAsync(
+                            session.Profile,
+                            session.SettingsSnapshot,
+                            forceTapFallback: true,
+                            CancellationToken.None).ConfigureAwait(false);
+                        if (!retryOk)
+                        {
+                            EmitLog(LogLevelKind.Error, session.Profile.Name, $"TAP-Windows6 fallback failed: {retryMsg}");
+                        }
+                    });
                 }
                 else if (!string.IsNullOrWhiteSpace(tailError))
                 {
@@ -1079,6 +1106,14 @@ public sealed class OpenVpnService : IAsyncDisposable
 
     private static string EscapeOvpnPath(string fullPath) =>
         fullPath.Replace('\\', '/');
+
+    private void SetErrorStatus(string profileId, string errorMessage) =>
+        SetStatus(new OpenVpnRuntimeStatus
+        {
+            ProfileId = profileId,
+            State = OpenVpnConnectionState.Error,
+            LastError = errorMessage
+        });
 
     private void SetStatus(OpenVpnRuntimeStatus status)
     {

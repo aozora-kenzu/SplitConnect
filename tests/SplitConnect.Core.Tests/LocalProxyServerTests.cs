@@ -487,4 +487,30 @@ public sealed class LocalProxyServerTests
         Assert.True(second.Success, second.Message);
         Assert.Equal(1, manager.RunningCount);
     }
+
+    [Fact]
+    public void ProxyManagerService_FindDuplicatePortRule_DetectsConflictAndExcludesSelf()
+    {
+        var rules = new List<AppRouteRule>
+        {
+            new() { Id = "r1", Name = "Edge Wi-Fi", LocalPort = 10801 },
+            new() { Id = "r2", Name = "Firefox USB", LocalPort = 10802 }
+        };
+
+        // Rule baru tidak boleh memakai port rule yang sudah ada
+        AppRouteRule? newConflict = ProxyManagerService.FindDuplicatePortRule(rules, 10801);
+        Assert.NotNull(newConflict);
+        Assert.Equal("r1", newConflict!.Id);
+
+        // Edit rule sendiri pada port yang sama diperbolehkan
+        Assert.Null(ProxyManagerService.FindDuplicatePortRule(rules, 10801, excludeRuleId: "r1"));
+
+        // Edit rule r2 pindah ke port milik r1 ditolak
+        AppRouteRule? editConflict = ProxyManagerService.FindDuplicatePortRule(rules, 10801, excludeRuleId: "r2");
+        Assert.NotNull(editConflict);
+        Assert.Equal("r1", editConflict!.Id);
+
+        // Port kosong tidak konflik
+        Assert.Null(ProxyManagerService.FindDuplicatePortRule(rules, 10803));
+    }
 }

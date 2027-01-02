@@ -334,14 +334,62 @@ public sealed class OpenVpnServiceTests
 
         var wintunOnly = bothDrivers with { HasTapWindowsDriver = false };
         var preferWintun = new OpenVpnProfile { UseWintun = true };
+        var disableWintun = new OpenVpnProfile { UseWintun = false };
 
         // TAP-Windows6 selalu dipilih saat tersedia agar kompatibel dengan UAC Admin & topology net30/subnet
         Assert.Equal("tap-windows6", OpenVpnService.ResolveEffectiveWindowsDriver(preferWintun, "client\ndev tun", bothDrivers));
         Assert.Equal("tap-windows6", OpenVpnService.ResolveEffectiveWindowsDriver(preferWintun, "client\ntopology net30", bothDrivers));
         Assert.Equal("tap-windows6", OpenVpnService.ResolveEffectiveWindowsDriver(preferWintun, "client\ndev tun", bothDrivers, forceTapFallback: true));
 
-        // Jika hanya Wintun yang ada: dipakai pada subnet/auto, dilewati pada topology net30
+        // Jika hanya Wintun yang ada: dipakai hanya bila Prefer Wintun aktif & bukan topology net30
         Assert.Equal("wintun", OpenVpnService.ResolveEffectiveWindowsDriver(preferWintun, "client\ndev tun", wintunOnly));
+        Assert.Null(OpenVpnService.ResolveEffectiveWindowsDriver(disableWintun, "client\ndev tun", wintunOnly));
         Assert.Null(OpenVpnService.ResolveEffectiveWindowsDriver(preferWintun, "client\ntopology net30", wintunOnly));
+    }
+
+    [Fact]
+    public async Task OpenVpnService_ConnectAsync_EarlyFailure_SetsErrorStatusAndNotActive()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SplitConnectVpnFail_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new PortablePaths(tempDir);
+            paths.EnsureDirectoriesExist();
+
+            // Sediakan binary stub agar masuk hingga validasi file .ovpn hilang (atau driver hilang)
+            string stubExe = Path.Combine(tempDir, "stub-openvpn.exe");
+            File.WriteAllText(stubExe, "stub");
+
+            await using var service = new OpenVpnService(paths);
+            OpenVpnRuntimeStatus? latestEmitted = null;
+            service.StatusChanged += status => latestEmitted = status;
+
+            var profile = new OpenVpnProfile
+            {
+                Id = "vpn-missing",
+                Name = "Missing Config",
+                OvpnFileName = "does-not-exist.ovpn"
+            };
+            var settings = new AppSettings { CustomOpenVpnExecutablePath = stubExe };
+
+            var (success, message) = await service.ConnectAsync(profile, settings);
+
+            Assert.False(success);
+            Assert.False(string.IsNullOrWhiteSpace(message));
+            Assert.False(service.IsConnectedOrConnecting(profile.Id));
+
+            OpenVpnRuntimeStatus status = service.GetStatus(profile.Id);
+            Assert.Equal(OpenVpnConnectionState.Error, status.State);
+            Assert.Equal(message, status.LastError);
+            Assert.NotNull(latestEmitted);
+            Assert.Equal(OpenVpnConnectionState.Error, latestEmitted!.State);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
     }
 }

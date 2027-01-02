@@ -204,7 +204,7 @@ public sealed partial class MainWindow : Window
             UseBoundDns = true
         };
 
-        var dialog = new RuleEditorDialog(draft, adapters, isNew: true);
+        var dialog = new RuleEditorDialog(draft, adapters, isNew: true, _vm.GetCurrentRules());
         AppRouteRule? result = await dialog.ShowDialog<AppRouteRule?>(this);
         if (result is not null)
         {
@@ -219,7 +219,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new RuleEditorDialog(ruleVm.Model, _vm.GetCurrentAdapters(), isNew: false);
+        var dialog = new RuleEditorDialog(ruleVm.Model, _vm.GetCurrentAdapters(), isNew: false, _vm.GetCurrentRules());
         AppRouteRule? result = await dialog.ShowDialog<AppRouteRule?>(this);
         if (result is not null)
         {

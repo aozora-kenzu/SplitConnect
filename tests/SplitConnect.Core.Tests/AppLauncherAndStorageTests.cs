@@ -722,4 +722,88 @@ public sealed class AppLauncherAndStorageTests
         Assert.False(ProxyManagerService.TryParseIpApiJson("{\"status\":\"fail\"}", out _, out _, out _, out _, out _, out _, out _));
         Assert.False(ProxyManagerService.TryParseIpApiJson("not-json", out _, out _, out _, out _, out _, out _, out _));
     }
+
+    [Fact]
+    public void AppRouteRule_EvaluateEditImpact_DetectsAppAndProxyRestartTriggers()
+    {
+        var baseRule = new AppRouteRule
+        {
+            Id = "rule-1",
+            Name = "Firefox Main",
+            LaunchMode = AppLaunchMode.FirefoxBrowser,
+            ExecutablePath = @"C:\Program Files\Mozilla Firefox\firefox.exe",
+            ExtraArguments = "--new-window",
+            AdapterId = "adapter-1",
+            AdapterName = "Wi-Fi 2",
+            LocalPort = 10801,
+            UseIsolatedProfile = false,
+            ProfileFolderName = @"C:\Profiles\main",
+            UseBoundDns = true,
+            CustomDnsServer = "1.1.1.1",
+            Notes = "Initial"
+        };
+
+        // Hanya edit Notes -> tidak perlu restart apapun
+        AppRouteRule notesOnly = baseRule.Clone();
+        notesOnly.Notes = "Updated note";
+        RuleEditImpact notesImpact = AppRouteRule.EvaluateEditImpact(baseRule, notesOnly);
+        Assert.False(notesImpact.ProxyRestartRequired);
+        Assert.False(notesImpact.AppRestartRequired);
+        Assert.False(notesImpact.AnyRuntimeChange);
+        Assert.False(notesImpact.CleanupPreviousMainFirefoxRequired);
+
+        // Edit ExtraArguments -> perlu restart app
+        AppRouteRule extraArgsChanged = baseRule.Clone();
+        extraArgsChanged.ExtraArguments = "--private-window";
+        RuleEditImpact extraArgsImpact = AppRouteRule.EvaluateEditImpact(baseRule, extraArgsChanged);
+        Assert.False(extraArgsImpact.ProxyRestartRequired);
+        Assert.True(extraArgsImpact.AppRestartRequired);
+        Assert.True(extraArgsImpact.AnyRuntimeChange);
+
+        // Edit ExecutablePath -> perlu restart app + cleanup main Firefox lama
+        AppRouteRule exeChanged = baseRule.Clone();
+        exeChanged.ExecutablePath = @"C:\Program Files\LibreWolf\librewolf.exe";
+        RuleEditImpact exeImpact = AppRouteRule.EvaluateEditImpact(baseRule, exeChanged);
+        Assert.False(exeImpact.ProxyRestartRequired);
+        Assert.True(exeImpact.AppRestartRequired);
+        Assert.True(exeImpact.CleanupPreviousMainFirefoxRequired);
+
+        // Edit ProfileFolderName -> perlu restart app + cleanup main Firefox lama
+        AppRouteRule profileChanged = baseRule.Clone();
+        profileChanged.ProfileFolderName = @"C:\Profiles\alt";
+        RuleEditImpact profileImpact = AppRouteRule.EvaluateEditImpact(baseRule, profileChanged);
+        Assert.False(profileImpact.ProxyRestartRequired);
+        Assert.True(profileImpact.AppRestartRequired);
+        Assert.True(profileImpact.CleanupPreviousMainFirefoxRequired);
+
+        // Edit LocalPort -> perlu restart proxy dan app
+        AppRouteRule portChanged = baseRule.Clone();
+        portChanged.LocalPort = 10809;
+        RuleEditImpact portImpact = AppRouteRule.EvaluateEditImpact(baseRule, portChanged);
+        Assert.True(portImpact.ProxyRestartRequired);
+        Assert.True(portImpact.AppRestartRequired);
+
+        // Edit Adapter saja -> cukup restart proxy
+        AppRouteRule adapterChanged = baseRule.Clone();
+        adapterChanged.AdapterId = "adapter-2";
+        adapterChanged.AdapterName = "Ethernet";
+        RuleEditImpact adapterImpact = AppRouteRule.EvaluateEditImpact(baseRule, adapterChanged);
+        Assert.True(adapterImpact.ProxyRestartRequired);
+        Assert.False(adapterImpact.AppRestartRequired);
+
+        // Edit UseBoundDns pada CLI -> cukup restart proxy, pada browser -> restart proxy & app
+        AppRouteRule browserDnsChanged = baseRule.Clone();
+        browserDnsChanged.UseBoundDns = false;
+        RuleEditImpact browserDnsImpact = AppRouteRule.EvaluateEditImpact(baseRule, browserDnsChanged);
+        Assert.True(browserDnsImpact.ProxyRestartRequired);
+        Assert.True(browserDnsImpact.AppRestartRequired);
+
+        AppRouteRule cliBase = baseRule.Clone();
+        cliBase.LaunchMode = AppLaunchMode.CliEnvironment;
+        AppRouteRule cliDnsChanged = cliBase.Clone();
+        cliDnsChanged.UseBoundDns = false;
+        RuleEditImpact cliDnsImpact = AppRouteRule.EvaluateEditImpact(cliBase, cliDnsChanged);
+        Assert.True(cliDnsImpact.ProxyRestartRequired);
+        Assert.False(cliDnsImpact.AppRestartRequired);
+    }
 }

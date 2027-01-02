@@ -107,4 +107,68 @@ public sealed class AppRouteRule
         AutoStartProxy = AutoStartProxy,
         Notes = Notes
     };
+
+    /// <summary>
+    /// Mengevaluasi dampak perubahan konfigurasi rule terhadap proxy dan proses aplikasi yang sedang berjalan.
+    /// </summary>
+    public static RuleEditImpact EvaluateEditImpact(AppRouteRule previous, AppRouteRule updated)
+    {
+        bool portChanged = previous.LocalPort != updated.LocalPort;
+        bool adapterChanged =
+            !string.Equals(previous.AdapterId, updated.AdapterId, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(previous.AdapterName, updated.AdapterName, StringComparison.OrdinalIgnoreCase);
+        bool boundDnsChanged = previous.UseBoundDns != updated.UseBoundDns;
+        bool customDnsChanged = !string.Equals(
+            previous.CustomDnsServer?.Trim(),
+            updated.CustomDnsServer?.Trim(),
+            StringComparison.OrdinalIgnoreCase);
+        bool launchModeChanged = previous.LaunchMode != updated.LaunchMode;
+        bool isolatedChanged = previous.UseIsolatedProfile != updated.UseIsolatedProfile;
+        bool exeChanged = !string.Equals(
+            previous.ExecutablePath?.Trim(),
+            updated.ExecutablePath?.Trim(),
+            StringComparison.OrdinalIgnoreCase);
+        bool profileFolderChanged = !string.Equals(
+            previous.ProfileFolderName?.Trim(),
+            updated.ProfileFolderName?.Trim(),
+            StringComparison.OrdinalIgnoreCase);
+        bool extraArgsChanged = !string.Equals(
+            previous.ExtraArguments?.Trim(),
+            updated.ExtraArguments?.Trim(),
+            StringComparison.Ordinal);
+
+        bool wasMainFirefox = previous.LaunchMode == AppLaunchMode.FirefoxBrowser && !previous.UseIsolatedProfile;
+        bool isMainFirefox = updated.LaunchMode == AppLaunchMode.FirefoxBrowser && !updated.UseIsolatedProfile;
+        bool involvesBrowser =
+            previous.LaunchMode is AppLaunchMode.ChromiumBrowser or AppLaunchMode.FirefoxBrowser ||
+            updated.LaunchMode is AppLaunchMode.ChromiumBrowser or AppLaunchMode.FirefoxBrowser;
+
+        bool proxyRestartRequired = portChanged || adapterChanged || boundDnsChanged || customDnsChanged;
+        bool appRestartRequired =
+            portChanged ||
+            launchModeChanged ||
+            isolatedChanged ||
+            exeChanged ||
+            profileFolderChanged ||
+            extraArgsChanged ||
+            (boundDnsChanged && involvesBrowser);
+        bool cleanupPreviousMainFirefox =
+            wasMainFirefox && (!isMainFirefox || exeChanged || profileFolderChanged);
+
+        return new RuleEditImpact(
+            proxyRestartRequired,
+            appRestartRequired,
+            cleanupPreviousMainFirefox);
+    }
+}
+
+/// <summary>
+/// Ringkasan komponen runtime yang perlu di-restart atau dibersihkan setelah sebuah rule diedit.
+/// </summary>
+public sealed record RuleEditImpact(
+    bool ProxyRestartRequired,
+    bool AppRestartRequired,
+    bool CleanupPreviousMainFirefoxRequired)
+{
+    public bool AnyRuntimeChange => ProxyRestartRequired || AppRestartRequired;
 }

@@ -53,6 +53,31 @@ public sealed class ProxyManagerService : IAsyncDisposable
     }
 
     /// <summary>
+    /// Mencari rule lain yang sudah memakai port lokal yang sama agar duplikasi port ditolak sebelum disimpan.
+    /// </summary>
+    public static AppRouteRule? FindDuplicatePortRule(
+        IEnumerable<AppRouteRule> rules,
+        int localPort,
+        string? excludeRuleId = null)
+    {
+        foreach (AppRouteRule rule in rules)
+        {
+            if (!string.IsNullOrWhiteSpace(excludeRuleId) &&
+                string.Equals(rule.Id, excludeRuleId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (rule.LocalPort == localPort)
+            {
+                return rule;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Menyalakan server proxy lokal untuk satu rule yang terikat ke adapter pilihannya.
     /// </summary>
     public async Task<(bool Success, string Message)> StartRuleAsync(

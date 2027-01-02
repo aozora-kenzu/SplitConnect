@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using SplitConnect.Core.Launching;
 using SplitConnect.Core.Models;
+using SplitConnect.Core.Networking;
 
 namespace SplitConnect.App.Views;
 
@@ -29,6 +30,7 @@ public sealed partial class RuleEditorDialog : Window
     }
 
     private readonly AppRouteRule _workingCopy;
+    private readonly IReadOnlyList<AppRouteRule> _existingRules;
     private readonly bool _isNew;
     private readonly List<ModeOption> _modeOptions =
     [
@@ -42,12 +44,18 @@ public sealed partial class RuleEditorDialog : Window
     {
         InitializeComponent();
         _workingCopy = new AppRouteRule();
+        _existingRules = [];
     }
 
-    public RuleEditorDialog(AppRouteRule rule, IReadOnlyList<NetworkAdapterInfo> adapters, bool isNew)
+    public RuleEditorDialog(
+        AppRouteRule rule,
+        IReadOnlyList<NetworkAdapterInfo> adapters,
+        bool isNew,
+        IReadOnlyList<AppRouteRule>? existingRules = null)
         : this()
     {
         _workingCopy = rule.Clone();
+        _existingRules = existingRules ?? [];
         _isNew = isNew;
         DialogTitle.Text = isNew ? "Add App Route Rule" : $"Edit Rule — {rule.Name}";
         SaveButton.Content = isNew ? "Create Rule" : "Save Changes";
@@ -213,6 +221,16 @@ public sealed partial class RuleEditorDialog : Window
         if (!int.TryParse((PortBox.Text ?? string.Empty).Trim(), out int port) || port is < 1024 or > 65535)
         {
             ShowError("Local port must be a valid number between 1024 and 65535.");
+            return;
+        }
+
+        AppRouteRule? duplicatePortRule = ProxyManagerService.FindDuplicatePortRule(
+            _existingRules,
+            port,
+            excludeRuleId: _isNew ? null : _workingCopy.Id);
+        if (duplicatePortRule is not null)
+        {
+            ShowError($"Local port {port} is already assigned to rule '{duplicatePortRule.Name}'. Choose a different port.");
             return;
         }
 
